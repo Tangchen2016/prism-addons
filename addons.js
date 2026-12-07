@@ -1492,6 +1492,7 @@
           const meta = rowMetaByIdx.get(idx);
           if (!meta) continue;
           if (mainSectionHeaderIndex >= 0 && idx <= mainSectionHeaderIndex) continue;
+          if (firstStatusHeaderIndex >= 0 && idx <= firstStatusHeaderIndex) continue;
           if (archivedHeaderIndex >= 0 && idx > archivedHeaderIndex) continue;
 
           if (computedFirstMainIdx === -1) computedFirstMainIdx = idx;
@@ -1545,7 +1546,10 @@
         const host = row.parentElement;
         if (!host) continue;
 
-        if (mainSectionHeaderIndex >= 0 && idx < mainSectionHeaderIndex) {
+        if (
+          (mainSectionHeaderIndex >= 0 && idx < mainSectionHeaderIndex) ||
+          (firstStatusHeaderIndex >= 0 && idx < firstStatusHeaderIndex)
+        ) {
           setAttrIfChanged(row, 'data-ag-pa-priority-state', '');
           setAttrIfChanged(host, 'data-ag-pa-date-group', '');
           setAttrIfChanged(host, 'data-ag-pa-date-first', '');
