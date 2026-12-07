@@ -80,19 +80,22 @@
     let peekRaf = 0;
     let suppressShowUntil = 0;
     let waitingForLeaveAfterCollapse = false;
+    let waitingForLeaveUntil = 0;
     let syncRaf = 0;
     let prevExpanded = null;
+
+    const isToggleVisible = (el) => {
+      if (!el || !el.isConnected) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return false;
+      const cs = getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    };
 
     const findPrimaryToggle = () => {
       const list = [...document.querySelectorAll(TOGGLE_SEL)];
       if (!list.length) return null;
-      const isVis = (el) => {
-        const r = el.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) return false;
-        const cs = getComputedStyle(el);
-        return cs.display !== 'none' && cs.visibility !== 'hidden';
-      };
-      return list.find((el) => !el.closest(SPLIT_SEL) && isVis(el)) || list.find(isVis) || list[0];
+      return list.find((el) => !el.closest(SPLIT_SEL) && isToggleVisible(el)) || list.find(isToggleVisible) || list[0];
     };
 
     const findSidebarHost = () => {
@@ -119,7 +122,14 @@
       return null;
     };
 
-    const isCollapsed = () => toggle?.getAttribute('aria-expanded') === 'false';
+    const isCollapsed = () => {
+      if (toggle?.isConnected && isToggleVisible(toggle)) {
+        const exp = toggle.getAttribute('aria-expanded');
+        if (exp === 'false') return true;
+        if (exp === 'true') return false;
+      }
+      return Boolean(host?.isConnected && host.getBoundingClientRect().width <= 1);
+    };
     const isPeeking = () => Boolean(host?.getAttribute('data-ag-pa-peek') === 'true');
     const hasOpenPortalMenu = () => {
       const els = document.querySelectorAll('[role="menu"], [role="listbox"]');
@@ -166,8 +176,14 @@
     const hasVisibleDialog = () => {
       const dlgs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
       for (let i = 0; i < dlgs.length; i++) {
-        const r = dlgs[i].getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) return true;
+        const el = dlgs[i];
+        if (el.getAttribute('aria-hidden') === 'true') continue;
+        if (el.closest('.agy-toast, .toast-root, [data-sonner-toast]')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+        return true;
       }
       return false;
     };
@@ -194,7 +210,10 @@
 
     const scheduleShow = (delayMs) => {
       if (!host || !isCollapsed() || isPeeking()) return;
-      if (waitingForLeaveAfterCollapse) return;
+      if (waitingForLeaveAfterCollapse && Date.now() < waitingForLeaveUntil) return;
+      if (waitingForLeaveAfterCollapse && Date.now() >= waitingForLeaveUntil) {
+        waitingForLeaveAfterCollapse = false;
+      }
       if (Date.now() < suppressShowUntil) return;
       if (hasVisibleDialog()) return;
       if (showTimer) return;
@@ -231,6 +250,7 @@
       if (nextExp === 'false') {
         if (prevExpanded === 'true') {
           waitingForLeaveAfterCollapse = true;
+          waitingForLeaveUntil = Date.now() + 900;
           suppressShowUntil = Date.now() + 560;
           hidePeek(true);
           clearTimeout(parkTimer);
@@ -243,6 +263,7 @@
         clearTimeout(parkTimer);
         parkTimer = null;
         waitingForLeaveAfterCollapse = false;
+        waitingForLeaveUntil = 0;
         hidePeek(true);
         host?.removeAttribute('data-ag-pa-collapsed');
       }
@@ -250,7 +271,6 @@
     });
 
     const syncRefs = () => {
-      if (host?.isConnected && toggle?.isConnected) return;
       const nextHost = findSidebarHost();
       const nextToggle = findPrimaryToggle();
       if (nextHost !== host) {
@@ -268,10 +288,11 @@
           toggleObs.observe(toggle, { attributes: true, attributeFilter: ['aria-expanded'] });
         }
       }
-      if (host && prevExpanded === 'false' && host.getAttribute('data-ag-pa-collapsed') !== 'true') {
+      const collapsedNow = isCollapsed();
+      if (host && collapsedNow && host.getAttribute('data-ag-pa-collapsed') !== 'true') {
         host.removeAttribute('data-ag-pa-anim');
         host.setAttribute('data-ag-pa-collapsed', 'true');
-      } else if (host && prevExpanded !== 'false' && host.hasAttribute('data-ag-pa-collapsed')) {
+      } else if (host && !collapsedNow && host.hasAttribute('data-ag-pa-collapsed')) {
         host.removeAttribute('data-ag-pa-collapsed');
       }
     };
@@ -292,16 +313,17 @@
       'pointermove',
       (e) => {
         if (e.pointerType && e.pointerType !== 'mouse') return;
-        if (!host?.isConnected || !toggle?.isConnected) syncRefs();
+        if (!host?.isConnected || !toggle?.isConnected || !isToggleVisible(toggle)) syncRefs();
         if (!host || !isCollapsed()) {
           if (isPeeking()) hidePeek(true);
           return;
         }
         const target = e.target instanceof Element ? e.target : null;
         const onToggle = Boolean(toggle && (target === toggle || toggle.contains(target)));
-        const onLeftEdge = e.clientX >= 0 && e.clientX <= 8 && e.clientY >= 40;
-        if (waitingForLeaveAfterCollapse && !onToggle && !onLeftEdge) {
+        const onLeftEdge = e.clientX >= 0 && e.clientX <= 12 && e.clientY >= 40;
+        if (waitingForLeaveAfterCollapse && ((!onToggle && !onLeftEdge) || Date.now() >= waitingForLeaveUntil)) {
           waitingForLeaveAfterCollapse = false;
+          waitingForLeaveUntil = 0;
         }
         if (isPeeking()) {
           const panel = host.firstElementChild;
@@ -339,6 +361,7 @@
         const target = e.target instanceof Element ? e.target : null;
         if (toggle && (target === toggle || toggle.contains(target))) {
           waitingForLeaveAfterCollapse = true;
+          waitingForLeaveUntil = Date.now() + 900;
           suppressShowUntil = Date.now() + 560;
           hidePeek(true);
           return;
