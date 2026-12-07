@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
+import https from 'node:https';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   readConversationPreviews,
@@ -32,6 +34,18 @@ const CSS_PATH = path.join(__dirname, 'addons.css');
 const JS_PATH = path.join(__dirname, 'addons.js');
 const STATE_PATH = path.join(__dirname, 'titles-state.json');
 const SUGGESTER_CACHE_PATH = path.join(__dirname, 'suggester-cache.json');
+const VERSION_META_PATH = path.join(__dirname, '.version.json');
+const UPDATE_REPO_SLUG = 'Tangchen2016/prism-addons';
+const UPDATE_BRANCH = 'main';
+const UPDATE_FILES = [
+  'addons.js',
+  'addons.css',
+  'daemon.mjs',
+  'ctl.mjs',
+  'preview-reader.mjs',
+  'title-generator.mjs',
+  'agy-openai-bridge.mjs'
+];
 const MAX_SUGGESTER_CACHE_ENTRIES = 60;
 const PID_FILE = path.join(os.tmpdir(), 'ag-prism-addons.pid');
 
@@ -441,6 +455,34 @@ function attachPage(page, conversationsDir, summariesDbPath) {
           } else if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__agPaRequestTimestamps') {
             if (!hostConfirmed) return;
             void pushTimestamps();
+          } else if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__agPaSettingsRpc') {
+            if (!hostConfirmed) return;
+            let req = null;
+            try {
+              req = JSON.parse(String(msg.params?.payload || 'null'));
+            } catch {}
+            const reqId = String(req?.reqId || '');
+            const action = String(req?.action || '');
+            const reply = (resObj) => {
+              if (!reqId) return;
+              send('Runtime.evaluate', {
+                expression: `if (typeof window.__ag_pa_on_settings_rpc === 'function') window.__ag_pa_on_settings_rpc(${JSON.stringify(reqId)}, ${JSON.stringify(resObj)});`,
+                returnByValue: false
+              });
+            };
+            (async () => {
+              if (action === 'getState') {
+                reply(getSettingsStatePayload());
+              } else if (action === 'setConfig') {
+                reply(updateLocalConfig(req?.payload || {}));
+              } else if (action === 'checkUpdate') {
+                reply(await checkRemoteUpdate());
+              } else if (action === 'applyUpdate') {
+                reply(await applyRemoteUpdate());
+              } else {
+                reply({ ok: false, error: `Unknown action: ${action}` });
+              }
+            })().catch((err) => reply({ ok: false, error: err?.message || String(err) }));
           } else if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__agPaSyncSuggesterCache') {
             if (!hostConfirmed || !cachedEnabled || cachedAddons.suggesterPersist === false) return;
             let payload = null;
@@ -510,6 +552,7 @@ function attachPage(page, conversationsDir, summariesDbPath) {
         await send('Runtime.addBinding', { name: '__agPaRequestPreviews' });
         await send('Runtime.addBinding', { name: '__agPaRequestTimestamps' });
         await send('Runtime.addBinding', { name: '__agPaSyncSuggesterCache' });
+        await send('Runtime.addBinding', { name: '__agPaSettingsRpc' });
         attached.set(page.id, { ws, send, injectCurrent, conversationsDir, summariesDbPath });
         const ok = await injectCurrent();
         if (ok) {
@@ -562,6 +605,263 @@ async function renameConversationOnAttachedPage(cascadeId, newTitle) {
 
 const lastSummariesSigByDb = new Map();
 const firstSeenMap = new Map();
+const ALLOWED_ADDON_KEYS = new Set([
+  'sidebarHoverPeek',
+  'collapsedUnreadBadge',
+  'conversationPreviews',
+  'sidebarDateGroups',
+  'autoChineseTitles',
+  'suggesterPersist',
+  'agyBridge',
+  'doubleEscStop',
+  'inlineMessageEdit'
+]);
+
+function readVersionMeta() {
+  try {
+    if (!fs.existsSync(VERSION_META_PATH)) return { sha: '', updatedAt: '' };
+    const parsed = JSON.parse(fs.readFileSync(VERSION_META_PATH, 'utf8'));
+    return {
+      sha: typeof parsed?.sha === 'string' ? parsed.sha.trim() : '',
+      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : '',
+      message: typeof parsed?.message === 'string' ? parsed.message : ''
+    };
+  } catch {
+    return { sha: '', updatedAt: '', message: '' };
+  }
+}
+
+function saveVersionMeta(meta) {
+  try {
+    const tmp = `${VERSION_META_PATH}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmp, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, VERSION_META_PATH);
+  } catch {}
+}
+
+function httpsGetText(rawUrl, headers = {}, timeoutMs = 10000, redirectsLeft = 3) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    if (
+      parsed.protocol !== 'https:' ||
+      (parsed.hostname !== 'api.github.com' && parsed.hostname !== 'raw.githubusercontent.com')
+    ) {
+      reject(new Error(`Untrusted update host: ${parsed.hostname}`));
+      return;
+    }
+    const req = https.get(
+      {
+        hostname: parsed.hostname,
+        path: `${parsed.pathname}${parsed.search}`,
+        headers: {
+          'User-Agent': 'prism-addons-updater/1.0',
+          ...headers
+        },
+        timeout: timeoutMs
+      },
+      (res) => {
+        if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
+          res.resume();
+          httpsGetText(res.headers.location, headers, timeoutMs, redirectsLeft - 1).then(resolve, reject);
+          return;
+        }
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            resolve(body);
+          } else {
+            reject(new Error(`HTTP ${res.statusCode || 0}: ${body.slice(0, 160)}`));
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Request timed out'));
+    });
+  });
+}
+
+let updateInFlight = false;
+let cachedUpdateCheck = null;
+
+async function checkRemoteUpdate() {
+  const local = readVersionMeta();
+  try {
+    const raw = await httpsGetText(
+      `https://api.github.com/repos/${UPDATE_REPO_SLUG}/commits/${UPDATE_BRANCH}`,
+      { Accept: 'application/vnd.github+json' },
+      9000
+    );
+    const data = JSON.parse(raw);
+    const remoteSha = typeof data?.sha === 'string' ? data.sha.trim() : '';
+    const remoteMessage = String(data?.commit?.message || '').split(/\r?\n/)[0].trim();
+    const remoteDate = String(data?.commit?.committer?.date || data?.commit?.author?.date || '');
+    if (!/^[a-f0-9]{40}$/i.test(remoteSha)) {
+      return { ok: false, error: '无效的远端版本信息' };
+    }
+    const hasUpdate = !local.sha || local.sha.toLowerCase() !== remoteSha.toLowerCase();
+    cachedUpdateCheck = {
+      ok: true,
+      hasUpdate,
+      localSha: local.sha,
+      localShortSha: local.sha ? local.sha.slice(0, 7) : '',
+      remoteSha,
+      remoteShortSha: remoteSha.slice(0, 7),
+      remoteMessage,
+      remoteDate,
+      checkedAt: new Date().toISOString()
+    };
+    return cachedUpdateCheck;
+  } catch (err) {
+    return {
+      ok: false,
+      localSha: local.sha,
+      localShortSha: local.sha ? local.sha.slice(0, 7) : '',
+      error: err?.message || String(err)
+    };
+  }
+}
+
+async function applyRemoteUpdate() {
+  if (updateInFlight) {
+    return { ok: false, error: '正在更新中，请稍候' };
+  }
+  updateInFlight = true;
+  try {
+    const check = await checkRemoteUpdate();
+    if (!check.ok || !check.remoteSha) {
+      return { ok: false, error: check.error || '无法获取远端最新版本' };
+    }
+    const sha = check.remoteSha;
+    const downloaded = new Map();
+    for (const file of UPDATE_FILES) {
+      const content = await httpsGetText(
+        `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${sha}/${file}`,
+        {},
+        12000
+      );
+      if (!content || content.length < 32) {
+        throw new Error(`下载文件异常: ${file}`);
+      }
+      downloaded.set(file, content);
+    }
+
+    const oldDaemon = fs.existsSync(path.join(__dirname, 'daemon.mjs'))
+      ? fs.readFileSync(path.join(__dirname, 'daemon.mjs'), 'utf8')
+      : '';
+    const daemonChanged = downloaded.get('daemon.mjs') !== oldDaemon;
+
+    for (const [file, content] of downloaded.entries()) {
+      const dst = path.join(__dirname, file);
+      const tmp = `${dst}.tmp.${process.pid}.${Date.now()}`;
+      fs.writeFileSync(tmp, content, 'utf8');
+      fs.renameSync(tmp, dst);
+    }
+
+    saveVersionMeta({
+      sha,
+      message: check.remoteMessage || '',
+      updatedAt: new Date().toISOString()
+    });
+    cachedUpdateCheck = {
+      ...check,
+      hasUpdate: false,
+      localSha: sha,
+      localShortSha: sha.slice(0, 7)
+    };
+
+    rebuildPayload();
+    for (const entry of attached.values()) {
+      try { await entry.injectCurrent(); } catch {}
+    }
+
+    if (daemonChanged) {
+      const ctlPath = path.join(__dirname, 'ctl.mjs');
+      setTimeout(() => {
+        try {
+          const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ctlPath, 'reload'], {
+            detached: true,
+            stdio: 'ignore'
+          });
+          child.unref();
+        } catch {}
+      }, 350);
+    }
+
+    return {
+      ok: true,
+      updated: true,
+      restartedDaemon: daemonChanged,
+      localSha: sha,
+      localShortSha: sha.slice(0, 7),
+      remoteMessage: check.remoteMessage || '',
+      version: cachedVersion
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  } finally {
+    updateInFlight = false;
+  }
+}
+
+function updateLocalConfig(patch) {
+  let cfg = {};
+  try {
+    if (fs.existsSync(CONFIG_PATH)) {
+      cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) || {};
+    }
+  } catch {}
+  if (!cfg.addons || typeof cfg.addons !== 'object') {
+    cfg.addons = {};
+  }
+  if (typeof patch?.enabled === 'boolean') {
+    cfg.enabled = patch.enabled;
+  }
+  if (typeof patch?.titleModel === 'string' && patch.titleModel.trim()) {
+    cfg.titleModel = patch.titleModel.trim();
+  }
+  if (patch?.addons && typeof patch.addons === 'object') {
+    for (const [k, v] of Object.entries(patch.addons)) {
+      if (ALLOWED_ADDON_KEYS.has(k) && typeof v === 'boolean') {
+        cfg.addons[k] = v;
+      }
+    }
+  }
+  const tmp = `${CONFIG_PATH}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, CONFIG_PATH);
+  rebuildPayload();
+  for (const entry of attached.values()) {
+    void entry.injectCurrent();
+  }
+  return getSettingsStatePayload();
+}
+
+function getSettingsStatePayload() {
+  const local = readVersionMeta();
+  return {
+    ok: true,
+    version: cachedVersion,
+    enabled: cachedEnabled,
+    titleModel: cachedTitleModel,
+    addons: { ...cachedAddons },
+    localSha: local.sha,
+    localShortSha: local.sha ? local.sha.slice(0, 7) : '',
+    localMessage: local.message || '',
+    repoUrl: `https://github.com/${UPDATE_REPO_SLUG}`,
+    lastCheck: cachedUpdateCheck
+  };
+}
+
 let isRetitling = false;
 
 async function pollAutoChineseTitlesOnce() {

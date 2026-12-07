@@ -3179,8 +3179,414 @@
     });
   }
 
+  /* ------------------------------------------------------------------ *
+   * 10. Built-in Appearance Settings Card & One-Click Hot Updater      *
+   * ------------------------------------------------------------------ */
+  function mountSettingsCard() {
+    const SEC_ID = 'ag-pa-settings-sec';
+    const TOGGLE_ITEMS = [
+      { key: 'sidebarDateGroups', label: '「优先事项」合并与稳定锁序', desc: '合并状态分组并锁定会话位置，附一键整理按钮' },
+      { key: 'conversationPreviews', label: '侧栏两行回复预览', desc: '在会话标题下方展示最新两行回复摘要' },
+      { key: 'sidebarHoverPeek', label: '侧栏折叠悬停滑出', desc: '折叠侧栏后鼠标贴左边缘自动唤起抽屉' },
+      { key: 'collapsedUnreadBadge', label: '折叠未读角标', desc: '侧栏折叠时在顶部按钮显示已完成未读数量' },
+      { key: 'autoChineseTitles', label: '自动中文标题兜底', desc: '原生偶发英文标题时自动改写为中文' },
+      { key: 'suggesterPersist', label: '下一步提示词持久化', desc: '跨会话保留输入框中的提示词建议' },
+      { key: 'doubleEscStop', label: '双击 Esc 停止生成', desc: '快速连按两次 Esc 中止当前回复' }
+    ];
+
+    const pendingRpc = new Map();
+    let rpcSeq = 0;
+    let cardEl = null;
+    let isOpen = false;
+    let state = {
+      version: String(boot?.version || ''),
+      enabled: true,
+      addons: { ...addons },
+      localShortSha: '',
+      lastCheck: null
+    };
+    let statusMsg = '';
+    let statusTone = '';
+    let busyAction = '';
+    let mountRaf = 0;
+    let disposed = false;
+    const ac = new AbortController();
+
+    window.__ag_pa_on_settings_rpc = (reqId, res) => {
+      const fn = pendingRpc.get(reqId);
+      if (!fn) return;
+      pendingRpc.delete(reqId);
+      fn(res);
+    };
+
+    const callSettingsRpc = (action, payload = {}) =>
+      new Promise((resolve) => {
+        if (typeof window.__agPaSettingsRpc !== 'function') {
+          resolve({ ok: false, error: '后台守护进程未连接，请执行 ctl.mjs reload' });
+          return;
+        }
+        const reqId = `pa_${Date.now()}_${++rpcSeq}`;
+        const timer = setTimeout(() => {
+          if (pendingRpc.has(reqId)) {
+            pendingRpc.delete(reqId);
+            resolve({ ok: false, error: '请求超时' });
+          }
+        }, 25000);
+        pendingRpc.set(reqId, (res) => {
+          clearTimeout(timer);
+          resolve(res || { ok: false, error: '空响应' });
+        });
+        try {
+          window.__agPaSettingsRpc(JSON.stringify({ reqId, action, payload }));
+        } catch (err) {
+          clearTimeout(timer);
+          pendingRpc.delete(reqId);
+          resolve({ ok: false, error: err?.message || String(err) });
+        }
+      });
+
+    const createSparkIcon = () => {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('width', '15');
+      svg.setAttribute('height', '15');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      const paths = [
+        'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z',
+        'M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z'
+      ];
+      for (const d of paths) {
+        const p = document.createElementNS(ns, 'path');
+        p.setAttribute('d', d);
+        svg.appendChild(p);
+      }
+      return svg;
+    };
+
+    const createChevronIcon = () => {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('width', '14');
+      svg.setAttribute('height', '14');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('class', 'ag-pa-set-chev');
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', 'm6 9 6 6 6-6');
+      svg.appendChild(p);
+      return svg;
+    };
+
+    const findAppearanceHost = () => {
+      const obsidianCard = document.getElementById('ag-cs-settings-sec');
+      if (obsidianCard && obsidianCard.parentElement) {
+        return { parent: obsidianCard.parentElement, afterEl: obsidianCard };
+      }
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      for (let i = 0; i < dialogs.length; i++) {
+        const dlg = dialogs[i];
+        const headings = dlg.querySelectorAll('h1, h2, h3, h4, button, div');
+        let matchedContainer = null;
+        for (let j = 0; j < headings.length; j++) {
+          const txt = (headings[j].textContent || '').trim();
+          if (txt === '浅色主题' || txt === 'Light Theme' || txt === '深色主题' || txt === 'Dark Theme') {
+            let cur = headings[j].parentElement;
+            while (cur && cur !== dlg) {
+              if (cur.scrollHeight >= cur.clientHeight && cur.children.length >= 2) {
+                matchedContainer = cur;
+                break;
+              }
+              cur = cur.parentElement;
+            }
+            if (matchedContainer) break;
+          }
+        }
+        if (matchedContainer) {
+          return { parent: matchedContainer, afterEl: null };
+        }
+      }
+      return null;
+    };
+
+    const renderCard = () => {
+      if (!cardEl) return;
+      cardEl.setAttribute('data-open', isOpen ? 'true' : 'false');
+      while (cardEl.firstChild) cardEl.removeChild(cardEl.firstChild);
+
+      const head = document.createElement('button');
+      head.type = 'button';
+      head.className = 'ag-pa-set-head';
+      head.addEventListener('click', () => {
+        isOpen = !isOpen;
+        renderCard();
+        if (isOpen) void refreshState();
+      });
+
+      const left = document.createElement('div');
+      left.className = 'ag-pa-set-head-left';
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'ag-pa-set-icon';
+      iconWrap.appendChild(createSparkIcon());
+
+      const title = document.createElement('span');
+      title.className = 'ag-pa-set-title';
+      title.textContent = 'Prism Addons · 侧栏增强';
+
+      const verTag = document.createElement('span');
+      verTag.className = 'ag-pa-set-pill';
+      verTag.textContent = state.localShortSha ? `main @ ${state.localShortSha}` : (state.version || 'v1.0.0');
+
+      left.appendChild(iconWrap);
+      left.appendChild(title);
+      left.appendChild(verTag);
+
+      if (state.lastCheck?.hasUpdate && state.lastCheck.remoteShortSha) {
+        const updTag = document.createElement('span');
+        updTag.className = 'ag-pa-set-pill ag-pa-set-pill-warn';
+        updTag.textContent = `新版本 ${state.lastCheck.remoteShortSha}`;
+        left.appendChild(updTag);
+      }
+
+      const right = document.createElement('div');
+      right.className = 'ag-pa-set-head-right';
+      const enabledCount = TOGGLE_ITEMS.filter((it) => state.addons?.[it.key] !== false).length;
+      const summary = document.createElement('span');
+      summary.className = 'ag-pa-set-summary';
+      summary.textContent = `已启用 ${enabledCount}/${TOGGLE_ITEMS.length} 项`;
+      right.appendChild(summary);
+      right.appendChild(createChevronIcon());
+
+      head.appendChild(left);
+      head.appendChild(right);
+      cardEl.appendChild(head);
+
+      if (!isOpen) return;
+
+      const body = document.createElement('div');
+      body.className = 'ag-pa-set-body';
+
+      // Section 1: Online update
+      const updBox = document.createElement('div');
+      updBox.className = 'ag-pa-set-box';
+
+      const updRow = document.createElement('div');
+      updRow.className = 'ag-pa-set-upd-row';
+
+      const updInfo = document.createElement('div');
+      updInfo.className = 'ag-pa-set-upd-info';
+      const updName = document.createElement('div');
+      updName.className = 'ag-pa-set-upd-name';
+      updName.textContent = state.localShortSha
+        ? `当前版本 main @ ${state.localShortSha}`
+        : `当前版本 ${state.version || 'v1.0.0'}`;
+      const updSub = document.createElement('div');
+      updSub.className = 'ag-pa-set-upd-sub';
+      updSub.textContent = '支持从 GitHub 一键拉取最新源码并热重载，自动保留本地配置与历史状态。';
+      updInfo.appendChild(updName);
+      updInfo.appendChild(updSub);
+
+      const btnGroup = document.createElement('div');
+      btnGroup.className = 'ag-pa-set-btn-group';
+
+      const checkBtn = document.createElement('button');
+      checkBtn.type = 'button';
+      checkBtn.className = 'ag-pa-set-btn';
+      checkBtn.disabled = Boolean(busyAction);
+      checkBtn.textContent = busyAction === 'check' ? '检查中...' : '检查更新';
+      checkBtn.addEventListener('click', async () => {
+        if (busyAction) return;
+        busyAction = 'check';
+        statusMsg = '正在检查 GitHub 最新提交...';
+        statusTone = 'info';
+        renderCard();
+        const res = await callSettingsRpc('checkUpdate');
+        busyAction = '';
+        if (res?.ok) {
+          state.lastCheck = res;
+          if (res.hasUpdate) {
+            statusMsg = `发现新版本 ${res.remoteShortSha}：${res.remoteMessage || '点击右侧按钮即可热更新'}`;
+            statusTone = 'warn';
+          } else {
+            statusMsg = `当前已是最新版本（${res.remoteShortSha}）`;
+            statusTone = 'ok';
+          }
+        } else {
+          statusMsg = `检查更新失败：${res?.error || '网络异常'}`;
+          statusTone = 'err';
+        }
+        renderCard();
+      });
+
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = 'ag-pa-set-btn ag-pa-set-btn-primary';
+      applyBtn.disabled = Boolean(busyAction);
+      applyBtn.textContent = busyAction === 'apply' ? '更新中...' : '立即更新（热加载）';
+      applyBtn.addEventListener('click', async () => {
+        if (busyAction) return;
+        busyAction = 'apply';
+        statusMsg = '正在从 GitHub 下载最新文件并热重载...';
+        statusTone = 'info';
+        renderCard();
+        const res = await callSettingsRpc('applyUpdate');
+        busyAction = '';
+        if (res?.ok) {
+          state.localShortSha = res.localShortSha || state.localShortSha;
+          state.version = res.version || state.version;
+          if (state.lastCheck) state.lastCheck.hasUpdate = false;
+          statusMsg = `已更新至 ${res.localShortSha || '最新版本'} 并完成热加载${res.restartedDaemon ? '（后台服务已自动重载）' : ''}`;
+          statusTone = 'ok';
+        } else {
+          statusMsg = `更新失败：${res?.error || '未知错误'}`;
+          statusTone = 'err';
+        }
+        renderCard();
+      });
+
+      btnGroup.appendChild(checkBtn);
+      btnGroup.appendChild(applyBtn);
+      updRow.appendChild(updInfo);
+      updRow.appendChild(btnGroup);
+      updBox.appendChild(updRow);
+
+      if (statusMsg) {
+        const notice = document.createElement('div');
+        notice.className = `ag-pa-set-notice ag-pa-set-notice-${statusTone || 'info'}`;
+        notice.textContent = statusMsg;
+        updBox.appendChild(notice);
+      }
+
+      body.appendChild(updBox);
+
+      // Section 2: Feature toggles
+      const listBox = document.createElement('div');
+      listBox.className = 'ag-pa-set-list';
+
+      for (const item of TOGGLE_ITEMS) {
+        const row = document.createElement('div');
+        row.className = 'ag-pa-set-item';
+
+        const meta = document.createElement('div');
+        meta.className = 'ag-pa-set-item-meta';
+        const lbl = document.createElement('div');
+        lbl.className = 'ag-pa-set-item-label';
+        lbl.textContent = item.label;
+        const desc = document.createElement('div');
+        desc.className = 'ag-pa-set-item-desc';
+        desc.textContent = item.desc;
+        meta.appendChild(lbl);
+        meta.appendChild(desc);
+
+        const isOn = state.addons?.[item.key] !== false;
+        const sw = document.createElement('button');
+        sw.type = 'button';
+        sw.className = 'ag-pa-set-switch';
+        sw.setAttribute('role', 'switch');
+        sw.setAttribute('aria-checked', isOn ? 'true' : 'false');
+        sw.setAttribute('aria-label', item.label);
+        const knob = document.createElement('span');
+        knob.className = 'ag-pa-set-switch-knob';
+        sw.appendChild(knob);
+
+        sw.addEventListener('click', async () => {
+          const nextVal = !(state.addons?.[item.key] !== false);
+          state.addons = { ...state.addons, [item.key]: nextVal };
+          renderCard();
+          const res = await callSettingsRpc('setConfig', { addons: { [item.key]: nextVal } });
+          if (res?.ok && res.addons) {
+            state.addons = { ...res.addons };
+            renderCard();
+          }
+        });
+
+        row.appendChild(meta);
+        row.appendChild(sw);
+        listBox.appendChild(row);
+      }
+
+      body.appendChild(listBox);
+      cardEl.appendChild(body);
+    };
+
+    const refreshState = async () => {
+      const res = await callSettingsRpc('getState');
+      if (disposed || !res?.ok) return;
+      state = {
+        ...state,
+        version: res.version || state.version,
+        enabled: res.enabled !== false,
+        addons: res.addons ? { ...res.addons } : state.addons,
+        localShortSha: res.localShortSha || state.localShortSha,
+        lastCheck: res.lastCheck || state.lastCheck
+      };
+      renderCard();
+    };
+
+    const ensureMounted = () => {
+      if (disposed) return;
+      const hostInfo = findAppearanceHost();
+      if (!hostInfo) return;
+      const existing = document.getElementById(SEC_ID);
+      if (existing && existing.parentElement === hostInfo.parent) {
+        if (hostInfo.afterEl && existing.previousElementSibling !== hostInfo.afterEl) {
+          hostInfo.afterEl.insertAdjacentElement('afterend', existing);
+        }
+        return;
+      }
+      if (existing) existing.remove();
+      cardEl = document.createElement('section');
+      cardEl.id = SEC_ID;
+      cardEl.className = 'ag-pa-set-card';
+      if (hostInfo.afterEl) {
+        hostInfo.afterEl.insertAdjacentElement('afterend', cardEl);
+      } else {
+        hostInfo.parent.appendChild(cardEl);
+      }
+      renderCard();
+      void refreshState();
+    };
+
+    const scheduleMount = () => {
+      if (disposed || mountRaf) return;
+      mountRaf = requestAnimationFrame(() => {
+        mountRaf = 0;
+        ensureMounted();
+      });
+    };
+
+    const obs = new MutationObserver(scheduleMount);
+    if (document.body) {
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
+    ensureMounted();
+
+    cleanupFns.push(() => {
+      disposed = true;
+      ac.abort();
+      if (mountRaf) cancelAnimationFrame(mountRaf);
+      mountRaf = 0;
+      try { obs.disconnect(); } catch {}
+      document.getElementById(SEC_ID)?.remove();
+      cardEl = null;
+      pendingRpc.clear();
+      try { delete window.__ag_pa_on_settings_rpc; } catch { window.__ag_pa_on_settings_rpc = null; }
+    });
+  }
+
   function startAddons() {
     mountConversationRenameHook();
+    mountSettingsCard();
     if (addons.sidebarHoverPeek !== false) mountSidebarHoverPeek();
     if (addons.collapsedUnreadBadge !== false) mountCollapsedUnreadBadge();
     if (addons.conversationPreviews !== false) mountConversationPreviews();
