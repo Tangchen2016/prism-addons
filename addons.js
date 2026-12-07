@@ -1533,21 +1533,26 @@
 
         if (atTop) {
           const hadOrder = priorityOrder.length > 0;
-          const kept = priorityOrder.filter((cid) => currentByCid.has(cid));
-          const keptSet = new Set(kept);
-          const newlyEntered = [];
+          const existingSet = new Set(priorityOrder);
+          const newlyTop = [];
+          const newlyBottom = [];
+          const FRESH_ENTER_WINDOW_MS = 5 * 60 * 1000;
           for (const m of priorityMetas) {
-            if (m.cid && !keptSet.has(m.cid)) {
-              newlyEntered.push(m.cid);
-              keptSet.add(m.cid);
+            if (!m.cid || existingSet.has(m.cid)) continue;
+            existingSet.add(m.cid);
+            // Only genuinely fresh/active conversations prepend to top;
+            // older idle conversations backfilling a slot append to bottom.
+            const isFresh = m.running || m.unread || (m.ageMs !== null && m.ageMs <= FRESH_ENTER_WINDOW_MS);
+            if (hadOrder && !isFresh) {
+              newlyBottom.push(m.cid);
+            } else {
+              newlyTop.push(m.cid);
             }
           }
-          const nextOrder = hadOrder ? [...newlyEntered, ...kept] : newlyEntered;
-          const changed =
-            nextOrder.length !== priorityOrder.length ||
-            nextOrder.some((id, i) => id !== priorityOrder[i]);
-          if (changed) {
-            priorityOrder = nextOrder;
+          if (newlyTop.length > 0 || newlyBottom.length > 0) {
+            // Keep historical order (up to 60 entries) so transient 1-frame drops
+            // never evict an existing conversation and cause it to re-enter at the top.
+            priorityOrder = [...newlyTop, ...priorityOrder, ...newlyBottom].slice(0, 60);
             savePriorityOrder();
           }
         }
