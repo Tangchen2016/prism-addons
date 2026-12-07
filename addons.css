@@ -305,6 +305,15 @@
   opacity: 0.88 !important;
 }
 
+[data-ag-pa-priority-toolbar="true"] [data-testid="section-header"] h2 button {
+  pointer-events: none !important;
+  cursor: default !important;
+}
+
+[data-ag-pa-priority-toolbar="true"] [data-testid="section-header"] h2 button svg {
+  display: none !important;
+}
+
 .ag-pa-regroup-btn {
   display: inline-flex;
   align-items: center;
