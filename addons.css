@@ -1,0 +1,541 @@
+/* Standalone Prism Addons Stylesheet (zero-conflict ag-pa-* namespace) */
+
+/* 1. Collapsed Sidebar Hover Peek Drawer (GPU Compositor Only — Zero Reflow) */
+[data-ag-pa-collapsed="true"] {
+  overflow: visible !important;
+  visibility: visible !important;
+  transition: none !important;
+  z-index: 45 !important;
+  pointer-events: none;
+}
+
+[data-ag-pa-collapsed="true"] > :first-child {
+  position: absolute !important;
+  right: 0 !important;
+  left: auto !important;
+  top: 0 !important;
+  height: 100% !important;
+  max-width: calc(100vw - 24px) !important;
+  visibility: visible !important;
+  pointer-events: none !important;
+  background-color: var(--sidebar, #F7F7F8);
+  border-right: 1px solid var(--border, rgba(15, 23, 42, 0.12)) !important;
+  box-shadow: none !important;
+  contain: layout paint style;
+  will-change: transform, opacity;
+  transform: translate3d(0, 0, 0) !important;
+  opacity: 0 !important;
+  transition: none !important;
+}
+
+:is(html[data-ag-cs-theme="dark"], html.dark, body.dark, body.theme-dark) [data-ag-pa-collapsed="true"] > :first-child {
+  border-right-color: var(--border, rgba(255, 255, 255, 0.10)) !important;
+}
+
+[data-ag-pa-collapsed="true"][data-ag-pa-anim="true"] > :first-child {
+  transition: transform 200ms cubic-bezier(0.32, 0, 0.67, 0), opacity 140ms ease-in !important;
+}
+
+[data-ag-pa-collapsed="true"][data-ag-pa-peek="true"] > :first-child {
+  transform: translate3d(100%, 0, 0) !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06) !important;
+  transition: transform 320ms var(--ag-spring-sidebar-ease, cubic-bezier(0.22, 1, 0.36, 1)), opacity 160ms ease-out !important;
+}
+
+:is(html[data-ag-cs-theme="dark"], html.dark, body.dark, body.theme-dark) [data-ag-pa-collapsed="true"][data-ag-pa-peek="true"] > :first-child {
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.28) !important;
+}
+
+/* 2. Double-Esc Stop Floating Toast */
+#ag-pa-esc-hint {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  background: var(--foreground, #0F172A);
+  color: var(--background, #FFFFFF);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  font-family: var(--font-sans, inherit);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+#ag-pa-esc-hint[hidden] {
+  display: none !important;
+}
+
+/* 3. Inline User Message Editor */
+.ag-pa-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground, #71717A);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ag-pa-edit-btn:hover {
+  background: color-mix(in srgb, var(--foreground, #0F172A) 8%, transparent);
+  color: var(--foreground, #0F172A);
+}
+
+[data-ag-pa-editing="true"] > :not(.ag-pa-inline-editor) {
+  display: none !important;
+}
+
+.ag-pa-inline-editor {
+  width: min(100%, 640px);
+  background: var(--secondary, #F4F4F5);
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.08));
+  border-radius: 16px;
+  padding: 12px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+}
+
+.ag-pa-edit-textarea {
+  width: 100%;
+  min-height: 44px;
+  max-height: 260px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font-family: var(--font-sans, inherit);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--foreground, #0F172A);
+  outline: none;
+  resize: none;
+}
+
+.ag-pa-edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ag-pa-edit-cancel,
+.ag-pa-edit-send {
+  border-radius: 9999px;
+  padding: 5px 14px;
+  font-family: var(--font-sans, inherit);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.ag-pa-edit-cancel {
+  background: var(--card, #FFFFFF);
+  color: var(--foreground, #0F172A);
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+}
+
+.ag-pa-edit-cancel:hover:not(:disabled) {
+  background: var(--background, #FAFAFA);
+}
+
+.ag-pa-edit-send {
+  background: var(--foreground, #0F172A);
+  color: var(--background, #FFFFFF);
+  border: 1px solid var(--foreground, #0F172A);
+}
+
+.ag-pa-edit-send:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.ag-pa-edit-send:disabled,
+.ag-pa-edit-cancel:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ag-pa-collapsed="true"] > :first-child,
+  [data-ag-pa-collapsed="true"][data-ag-pa-anim="true"] > :first-child,
+  [data-ag-pa-collapsed="true"][data-ag-pa-peek="true"] > :first-child {
+    transition: none !important;
+  }
+}
+
+/* 4. Sidebar Status-View 2-Line Conversation Previews */
+.agy-sidebar-row[data-ag-pa-preview="true"] {
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  align-items: flex-start !important;
+}
+
+.agy-sidebar-row[data-ag-pa-preview="true"] > div.grow > div.flex-col:has(> span [data-project-glyph="folder"]) {
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: baseline !important;
+  justify-content: space-between !important;
+  column-gap: 8px !important;
+  row-gap: 2px !important;
+}
+
+.agy-sidebar-row[data-ag-pa-preview="true"] > div.grow > div.flex-col:has(> span [data-project-glyph="folder"]) > :first-child {
+  order: 1 !important;
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+
+.agy-sidebar-row[data-ag-pa-preview="true"] > div.grow > div.flex-col > span:has([data-project-glyph="folder"]) {
+  order: 2 !important;
+  flex: 0 1 auto !important;
+  width: auto !important;
+  max-width: 40% !important;
+  justify-content: flex-end !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.4 !important;
+  color: var(--muted-foreground, #71717A) !important;
+  text-align: right !important;
+  opacity: 0.88 !important;
+  transition: opacity 120ms ease;
+}
+
+.agy-sidebar-row[data-ag-pa-preview="true"]:is(:hover, :has(:focus-visible)) > div.grow > div.flex-col > span:has([data-project-glyph="folder"]) {
+  opacity: 0 !important;
+}
+
+.agy-sidebar-row[data-ag-pa-preview="true"] [data-project-glyph="folder"] {
+  display: none !important;
+}
+
+.ag-pa-preview {
+  order: 3 !important;
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  margin-top: 3px !important;
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.45 !important;
+  color: var(--muted-foreground, #71717A) !important;
+  opacity: 0.92 !important;
+  white-space: normal !important;
+  word-break: break-word !important;
+  text-align: left !important;
+}
+
+/* 5. Sidebar Status-View Calendar Day Grouping (attached to row.parentElement to preserve row::before prism bars & TanStack Virtual measurement) */
+[data-ag-pa-date-group] {
+  height: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+[data-ag-pa-date-group]::before {
+  content: attr(data-ag-pa-date-group);
+  display: flex;
+  align-items: center;
+  padding: 8px 4px 4px;
+  margin: 6px 6px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border, rgba(15, 23, 42, 0.08)) 65%, transparent);
+  font-family: var(--font-sans, inherit);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+  color: var(--muted-foreground, #71717A);
+  opacity: 0.86;
+  user-select: none;
+  pointer-events: none;
+}
+
+[data-ag-pa-date-group][data-ag-pa-date-first="true"]::before {
+  margin-top: 0;
+  padding-top: 4px;
+  border-top: none;
+}
+
+/* Hide redundant In Progress / Unread / Idle status headers safely for TanStack Virtual (1px avoids ResizeObserver rect.height === 0 -> || 800 fallback) */
+[data-ag-pa-hidden-status-header="true"] {
+  height: 1px !important;
+  min-height: 1px !important;
+  max-height: 1px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Unified top "优先事项" toolbar: replace native status label ("正在运行"/"空闲") while keeping add-project & filter buttons */
+[data-ag-pa-priority-toolbar="true"] [data-testid="section-header"] h2 button > span,
+[data-ag-pa-priority-toolbar="true"] [data-testid="project-header"] span {
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+
+[data-ag-pa-priority-toolbar="true"] [data-testid="section-header"] h2 button > span::before,
+[data-ag-pa-priority-toolbar="true"] [data-testid="project-header"] span::before {
+  content: "优先事项";
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+}
+
+[data-ag-pa-priority-toolbar="true"] [data-testid="section-header"] h2 {
+  opacity: 0.88 !important;
+}
+
+/* Codex-style stable visual slot positioning inside 优先事项 (preserves native React DOM & TanStack Virtual inline transform) */
+[data-ag-pa-slot-y="1"] {
+  transform: translateY(var(--ag-pa-slot-y)) !important;
+}
+
+[data-ag-pa-date-group="优先事项"]::before {
+  font-weight: 600;
+  opacity: 0.92;
+  padding-bottom: 6px;
+}
+
+/* Distinct 3-state Codex visual cues inside 优先事项 (preserve .agy-sidebar-row::before owned by obsidian-prism) */
+[data-ag-pa-priority-state="unread"] > div.grow > div.flex-col > :first-child {
+  font-weight: 600 !important;
+}
+
+[data-ag-pa-priority-state="read"] > div.grow > div.flex-col > :first-child {
+  opacity: 0.84;
+}
+
+[data-ag-pa-priority-state="read"] .agy-row-status [data-screenshot-volatile="true"]::before {
+  content: "✓ ";
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+/* 6. Next-Prompt Ghost Suggestion Persistence Fallback Overlay (isolated ag-pa-* namespace) */
+[data-ag-pa-ghost-active="1"] {
+  position: relative !important;
+  min-height: var(--ag-pa-ghost-min-h, 40px);
+}
+
+[data-ag-pa-ghost-active="1"] > p,
+[data-ag-pa-ghost-active="1"] > [data-ag-cs-placeholder] {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+.ag-pa-ghost-overlay {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 6px;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 92px;
+  overflow: hidden;
+}
+
+.ag-pa-ghost-text {
+  color: var(--foreground);
+  opacity: 0.52;
+}
+
+.ag-pa-ghost-tab-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  vertical-align: 1px;
+  outline: none;
+}
+
+.ag-pa-ghost-kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--ag-cs-border-1, rgba(128, 128, 128, 0.28));
+  background: var(--ag-cs-pill-bg, rgba(128, 128, 128, 0.06));
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--muted-foreground, rgba(128, 128, 128, 0.88));
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.ag-pa-ghost-tab-btn:hover .ag-pa-ghost-kbd {
+  color: var(--foreground);
+  border-color: var(--ag-cs-border-2, rgba(128, 128, 128, 0.45));
+  background: var(--secondary, rgba(128, 128, 128, 0.12));
+}
+
+/* 7. Sidebar Selected vs Running Card Distinction */
+/* 7a. Running + Unselected: flat, borderless, subtle tint + slim left rainbow bar */
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-ag-cs-row-running="1"]:not([data-selected="true"]) {
+  background-color: transparent !important;
+  background-image: linear-gradient(90deg, rgba(217, 119, 6, 0.045) 0%, rgba(124, 58, 237, 0.018) 45%, transparent 78%) !important;
+  box-shadow: none !important;
+  --row-bg: var(--sidebar) !important;
+}
+
+:is(html[data-ag-cs-style][data-ag-cs-theme="dark"], html[data-ag-cs-style].dark) body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-ag-cs-row-running="1"]:not([data-selected="true"]),
+html[data-ag-cs-style] :is(body.dark, body.theme-dark) [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-ag-cs-row-running="1"]:not([data-selected="true"]) {
+  background-color: transparent !important;
+  background-image: linear-gradient(90deg, rgba(245, 158, 11, 0.08) 0%, rgba(139, 92, 246, 0.03) 45%, transparent 78%) !important;
+  box-shadow: none !important;
+  --row-bg: var(--sidebar) !important;
+}
+
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-ag-cs-row-running="1"]:not([data-selected="true"]):hover {
+  background-color: rgba(15, 23, 42, 0.045) !important;
+  --row-bg: color-mix(in srgb, var(--foreground) 4.5%, var(--sidebar)) !important;
+}
+
+:is(html[data-ag-cs-style][data-ag-cs-theme="dark"], html[data-ag-cs-style].dark) body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-ag-cs-row-running="1"]:not([data-selected="true"]):hover,
+html[data-ag-cs-style] :is(body.dark, body.theme-dark) [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-ag-cs-row-running="1"]:not([data-selected="true"]):hover {
+  background-color: rgba(255, 255, 255, 0.055) !important;
+  --row-bg: color-mix(in srgb, #ffffff 5.5%, var(--sidebar)) !important;
+}
+
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-ag-cs-row-running="1"]:not([data-selected="true"])::before {
+  width: 2px !important;
+  opacity: 0.85 !important;
+}
+
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-ag-cs-row-running="1"]:not([data-selected="true"]) > div.grow > div.flex-col > :first-child {
+  font-weight: 500 !important;
+  opacity: 0.9 !important;
+}
+
+/* 7b. Selected + Idle: elevated crisp card + prominent primary outline ring */
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"]:not([data-ag-cs-row-running="1"]) {
+  background-color: #FFFFFF !important;
+  --row-bg: #FFFFFF !important;
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--primary, #2563EB) 9%, transparent) 0%, color-mix(in srgb, var(--primary, #2563EB) 2%, transparent) 55%, transparent 100%) !important;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary, #2563EB) 48%, transparent), 0 4px 12px -4px color-mix(in srgb, var(--primary, #2563EB) 22%, rgba(15, 23, 42, 0.12)) !important;
+}
+
+:is(html[data-ag-cs-style][data-ag-cs-theme="dark"], html[data-ag-cs-style].dark) body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"]:not([data-ag-cs-row-running="1"]),
+html[data-ag-cs-style] :is(body.dark, body.theme-dark) [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"]:not([data-ag-cs-row-running="1"]) {
+  background-color: color-mix(in srgb, var(--primary, #3B82F6) 14%, var(--sidebar, #18181B)) !important;
+  --row-bg: color-mix(in srgb, var(--primary, #3B82F6) 14%, var(--sidebar, #18181B)) !important;
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--primary, #3B82F6) 18%, transparent) 0%, transparent 72%) !important;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary, #3B82F6) 56%, transparent), 0 6px 16px -6px rgba(0, 0, 0, 0.55) !important;
+}
+
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"]:not([data-ag-cs-row-running="1"])::after {
+  width: 3.5px !important;
+  left: 4px !important;
+}
+
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"]:not([data-ag-cs-row-running="1"]) > div.grow > div.flex-col > :first-child {
+  font-weight: 600 !important;
+  color: var(--foreground) !important;
+  opacity: 1 !important;
+}
+
+/* 7c. Selected + Running: unmistakably selected first + bold rainbow running bar */
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"][data-ag-cs-row-running="1"] {
+  background-color: #FFFFFF !important;
+  --row-bg: #FFFFFF !important;
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--primary, #2563EB) 10%, transparent) 0%, color-mix(in srgb, var(--primary, #2563EB) 2.5%, transparent) 52%, transparent 100%) !important;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary, #2563EB) 58%, transparent), 0 4px 14px -3px color-mix(in srgb, var(--primary, #2563EB) 26%, rgba(15, 23, 42, 0.14)) !important;
+}
+
+:is(html[data-ag-cs-style][data-ag-cs-theme="dark"], html[data-ag-cs-style].dark) body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"][data-ag-cs-row-running="1"],
+html[data-ag-cs-style] :is(body.dark, body.theme-dark) [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"][data-ag-cs-row-running="1"] {
+  background-color: color-mix(in srgb, var(--primary, #3B82F6) 16%, var(--sidebar, #18181B)) !important;
+  --row-bg: color-mix(in srgb, var(--primary, #3B82F6) 16%, var(--sidebar, #18181B)) !important;
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--primary, #3B82F6) 20%, transparent) 0%, transparent 72%) !important;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary, #3B82F6) 62%, transparent), 0 6px 18px -6px rgba(0, 0, 0, 0.58) !important;
+}
+
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"][data-ag-cs-row-running="1"]::before {
+  width: 3.5px !important;
+  left: 4px !important;
+  opacity: 1 !important;
+}
+
+html[data-ag-cs-style] body [data-testid="conversation-list-sidebar"] .agy-sidebar-row[data-testid="conversation-row-sidebar"][data-cascade-id][data-selected="true"][data-ag-cs-row-running="1"] > div.grow > div.flex-col > :first-child {
+  font-weight: 600 !important;
+  color: var(--foreground) !important;
+  opacity: 1 !important;
+}
+
+/* 8. Collapsed Sidebar Unread-Completed Badge on Toggle Button */
+[data-testid="sidebar-toggle"][data-ag-pa-has-unread="true"] {
+  position: relative !important;
+  overflow: visible !important;
+}
+
+.ag-pa-toggle-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary, #2563EB);
+  color: #FFFFFF;
+  font-family: var(--font-sans, inherit);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  border: 1.5px solid var(--shell-canvas, var(--background, #F4F7FB));
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--primary, #2563EB) 42%, rgba(15, 23, 42, 0.22));
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+  box-sizing: border-box;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+
+:is(html[data-ag-cs-theme="dark"], html.dark, body.dark, body.theme-dark) .ag-pa-toggle-badge {
+  border-color: var(--shell-canvas, var(--background, #141417));
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--primary, #3B82F6) 55%, rgba(0, 0, 0, 0.45));
+}
+
+.ag-pa-toggle-badge[hidden] {
+  display: none !important;
+}
+
+/* 9. Hide Response Action Toolbar (Copy / Thumbs / Timestamp) while background tasks/subagents are still running on the latest turn */
+[data-testid="cascade-system-message-toolbar"]:has([data-testid="idle-status-text"]) > div:not([data-testid="idle-status-text"]):has(button) {
+  display: none !important;
+}

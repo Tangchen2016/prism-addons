@@ -1,0 +1,73 @@
+# Prism Addons
+
+Antigravity 桌面端独立增强守护进程（`ag-pa-*` 命名空间），与 `obsidian-prism` 完全隔离、互不覆盖。
+
+## 功能特性
+
+- **侧栏「优先事项」合并与 Codex 风格稳定锁序**（`sidebarDateGroups`）
+  - 合并 Antigravity 原生「正在运行 / 未读 / 空闲」状态分组头为统一的「优先事项」列表，直接通过 loading 转圈、未读蓝点、已读 `✓` 区分状态。
+  - 已在「优先事项」中的会话，无论是追加新消息触发 `running` 还是任务完成切换状态，均保持位置不变；仅当新会话进入「优先事项」时置顶插入，彻底防止误点串台。
+  - 下方自动按日历日期（昨天、M月D日）分组。
+- **自动中文会话标题**（`autoChineseTitles`）
+  - 后台监听新生成的英文标题会话，调用本地 `agy` CLI（默认 `Gemini 4 Hydrogen (High)`）生成简洁中文标题并通过原生接口写回。
+- **侧栏两行回复预览**（`conversationPreviews`）
+- **侧栏折叠悬停滑出 & 未读角标**（`sidebarHoverPeek`、`collapsedUnreadBadge`）
+- **下一步提示词持久化**（`suggesterPersist`）
+- **本地 OpenAI 兼容桥接**（`agyBridge`）
+
+## 安装与同步
+
+前提：本机已安装 Node.js（>= 22）与 `agy` CLI，且 Antigravity 已开启本地 CDP 调试端口。
+
+```bash
+# 一键同步源码到 ~/.gemini/antigravity/prism-addons 并重载后台服务（保留本地 config.json 与状态文件）
+./sync-to-local.sh
+```
+
+首次安装也可手动执行：
+
+```bash
+node ~/.gemini/antigravity/prism-addons/ctl.mjs install
+```
+
+## 常用命令
+
+```bash
+# 查看守护进程与实机注入状态
+node ~/.gemini/antigravity/prism-addons/ctl.mjs status
+
+# 重载守护进程与界面注入
+node ~/.gemini/antigravity/prism-addons/ctl.mjs reload
+
+# 批量将历史英文会话标题翻译为中文
+node ~/.gemini/antigravity/prism-addons/ctl.mjs retitle
+
+# 仅翻译单条会话 / 仅预览
+node ~/.gemini/antigravity/prism-addons/ctl.mjs retitle --id <conversation-id>
+node ~/.gemini/antigravity/prism-addons/ctl.mjs retitle --dry-run
+
+# 卸载开机自启并清理界面注入（不删除源码与配置）
+node ~/.gemini/antigravity/prism-addons/ctl.mjs uninstall
+```
+
+## 配置说明
+
+运行目录配置位于 `~/.gemini/antigravity/prism-addons/config.json`（参考 [`config.example.json`](./config.example.json)），保存后自动热生效：
+
+```json
+{
+  "enabled": true,
+  "titleModel": "Gemini 4 Hydrogen (High)",
+  "addons": {
+    "sidebarHoverPeek": true,
+    "collapsedUnreadBadge": true,
+    "conversationPreviews": true,
+    "sidebarDateGroups": true,
+    "autoChineseTitles": true,
+    "suggesterPersist": true,
+    "agyBridge": true,
+    "doubleEscStop": false,
+    "inlineMessageEdit": false
+  }
+}
+```

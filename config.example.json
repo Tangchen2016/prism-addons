@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "titleModel": "Gemini 4 Hydrogen (High)",
+  "addons": {
+    "sidebarHoverPeek": true,
+    "collapsedUnreadBadge": true,
+    "conversationPreviews": true,
+    "sidebarDateGroups": true,
+    "autoChineseTitles": true,
+    "suggesterPersist": true,
+    "agyBridge": true,
+    "doubleEscStop": false,
+    "inlineMessageEdit": false
+  }
+}

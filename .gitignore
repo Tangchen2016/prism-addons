@@ -1,0 +1,12 @@
+# Runtime state & caches (contain personal conversation titles / prompt history)
+titles-state.json
+suggester-cache.json
+config.json
+
+# OS / editor / logs
+.DS_Store
+*.log
+*.err
+*.pid
+*.tmp.*
+node_modules/
