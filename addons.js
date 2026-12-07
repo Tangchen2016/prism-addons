@@ -3415,11 +3415,12 @@
         busyAction = '';
         if (res?.ok) {
           state.lastCheck = res;
+          const verLabel = res.remoteVersion ? `v${res.remoteVersion}` : (res.remoteShortSha || '最新');
           if (res.hasUpdate) {
-            statusMsg = `发现新版本 ${res.remoteShortSha}：${res.remoteMessage || '点击右侧按钮即可热更新'}`;
+            statusMsg = `发现新版本 ${verLabel}${res.remoteMessage ? `：${res.remoteMessage}` : '，点击右侧按钮即可热更新'}`;
             statusTone = 'warn';
           } else {
-            statusMsg = `当前已是最新版本（${res.remoteShortSha}）`;
+            statusMsg = `当前已是最新版本（${verLabel}）`;
             statusTone = 'ok';
           }
         } else {

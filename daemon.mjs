@@ -8,7 +8,7 @@ import os from 'node:os';
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   readConversationPreviews,
@@ -705,49 +705,79 @@ function httpsGetText(rawUrl, headers = {}, timeoutMs = 10000, redirectsLeft = 3
 let updateInFlight = false;
 let cachedUpdateCheck = null;
 
+function gitLsRemoteHead(repoUrl, branch = UPDATE_BRANCH, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    execFile(
+      'git',
+      ['ls-remote', repoUrl, `refs/heads/${branch}`],
+      { timeout: timeoutMs, windowsHide: true },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve('');
+          return;
+        }
+        const m = String(stdout).trim().match(/^([a-f0-9]{40})\s+/i);
+        resolve(m ? m[1] : '');
+      }
+    );
+  });
+}
+
+function compareSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  return 0;
+}
+
 async function checkRemoteUpdate() {
   const local = readVersionMeta();
+  const localVersion = readPkgVersion();
+  const repoHttps = `https://github.com/${UPDATE_REPO_SLUG}.git`;
   try {
-    const raw = await httpsGetText(
-      `https://api.github.com/repos/${UPDATE_REPO_SLUG}/commits/${UPDATE_BRANCH}`,
-      { Accept: 'application/vnd.github+json' },
-      9000
-    );
-    const data = JSON.parse(raw);
-    const remoteSha = typeof data?.sha === 'string' ? data.sha.trim() : '';
-    const remoteMessage = String(data?.commit?.message || '').split(/\r?\n/)[0].trim();
-    const remoteDate = String(data?.commit?.committer?.date || data?.commit?.author?.date || '');
-    if (!/^[a-f0-9]{40}$/i.test(remoteSha)) {
-      return { ok: false, error: '无效的远端版本信息' };
-    }
-    const hasUpdate = !local.sha || local.sha.toLowerCase() !== remoteSha.toLowerCase();
+    // Rate-limit-free primary path: git ls-remote + raw.githubusercontent.com (never hits api.github.com 60/hr limit)
+    const [remoteSha, pkgRaw] = await Promise.all([
+      gitLsRemoteHead(repoHttps, UPDATE_BRANCH, 8000),
+      httpsGetText(
+        `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${UPDATE_BRANCH}/package.json?t=${Date.now()}`,
+        { 'Cache-Control': 'no-cache' },
+        9000
+      )
+    ]);
+
     let remoteVersion = '';
     try {
-      const pkgRaw = await httpsGetText(
-        `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${remoteSha}/package.json`,
-        {},
-        5000
-      );
       const pkg = JSON.parse(pkgRaw);
       if (typeof pkg?.version === 'string') remoteVersion = pkg.version.trim();
     } catch {}
+
+    const hasNewSha = Boolean(remoteSha && (!local.sha || local.sha.toLowerCase() !== remoteSha.toLowerCase()));
+    const hasNewVer = Boolean(remoteVersion && compareSemver(remoteVersion, localVersion) > 0);
+    const hasUpdate = hasNewVer || hasNewSha;
+
     cachedUpdateCheck = {
       ok: true,
       hasUpdate,
-      pkgVersion: readPkgVersion(),
+      pkgVersion: localVersion,
       localSha: local.sha,
       localShortSha: local.sha ? local.sha.slice(0, 7) : '',
       remoteSha,
-      remoteShortSha: remoteSha.slice(0, 7),
-      remoteVersion,
-      remoteMessage,
-      remoteDate,
+      remoteShortSha: remoteSha ? remoteSha.slice(0, 7) : '',
+      remoteVersion: remoteVersion || localVersion,
+      remoteMessage: '',
+      remoteDate: '',
       checkedAt: new Date().toISOString()
     };
     return cachedUpdateCheck;
   } catch (err) {
     return {
       ok: false,
+      pkgVersion: localVersion,
       localSha: local.sha,
       localShortSha: local.sha ? local.sha.slice(0, 7) : '',
       error: err?.message || String(err)
@@ -762,15 +792,17 @@ async function applyRemoteUpdate() {
   updateInFlight = true;
   try {
     const check = await checkRemoteUpdate();
-    if (!check.ok || !check.remoteSha) {
+    if (!check.ok) {
       return { ok: false, error: check.error || '无法获取远端最新版本' };
     }
-    const sha = check.remoteSha;
+    const sha = check.remoteSha || '';
+    const ref = sha || UPDATE_BRANCH;
+    const cacheBust = sha ? '' : `?t=${Date.now()}`;
     const downloaded = new Map();
     for (const file of UPDATE_FILES) {
       const content = await httpsGetText(
-        `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${sha}/${file}`,
-        {},
+        `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${ref}/${file}${cacheBust}`,
+        { 'Cache-Control': 'no-cache' },
         12000
       );
       if (!content || content.length < 32) {
@@ -792,15 +824,17 @@ async function applyRemoteUpdate() {
     }
 
     saveVersionMeta({
-      sha,
+      sha: sha || check.remoteSha || '',
       message: check.remoteMessage || '',
       updatedAt: new Date().toISOString()
     });
+    const newVersion = readPkgVersion();
     cachedUpdateCheck = {
       ...check,
       hasUpdate: false,
+      pkgVersion: newVersion,
       localSha: sha,
-      localShortSha: sha.slice(0, 7)
+      localShortSha: sha ? sha.slice(0, 7) : ''
     };
 
     rebuildPayload();
@@ -825,9 +859,9 @@ async function applyRemoteUpdate() {
       ok: true,
       updated: true,
       restartedDaemon: daemonChanged,
-      pkgVersion: readPkgVersion(),
+      pkgVersion: newVersion,
       localSha: sha,
-      localShortSha: sha.slice(0, 7),
+      localShortSha: sha ? sha.slice(0, 7) : '',
       remoteMessage: check.remoteMessage || '',
       version: cachedVersion
     };
