@@ -1043,11 +1043,26 @@
     const RECENT_WINDOW_MS = 2 * 60 * 60 * 1000;
     const MAX_NON_PINNED_IDLE_PRIORITY = 5;
     const PRIORITY_ORDER_KEY = 'ag_pa_priority_order_v1';
+    const REGROUP_CUTOFF_KEY = 'ag_pa_regroup_cutoff_v1';
 
     const timestampMap = new Map();
     const indexBucketCache = new Map();
     const priorityMap = new Map();
     const hiddenHeaderIndices = new Set();
+
+    let regroupCutoffMs = 0;
+    try {
+      const savedCutoff = Number(localStorage.getItem(REGROUP_CUTOFF_KEY) || 0);
+      if (Number.isFinite(savedCutoff) && savedCutoff > 0) regroupCutoffMs = savedCutoff;
+    } catch {}
+
+    const saveRegroupCutoff = (ms) => {
+      regroupCutoffMs = ms;
+      try {
+        if (ms > 0) localStorage.setItem(REGROUP_CUTOFF_KEY, String(ms));
+        else localStorage.removeItem(REGROUP_CUTOFF_KEY);
+      } catch {}
+    };
 
     let priorityOrder = [];
     try {
@@ -1488,12 +1503,18 @@
           }
 
           if (priorityOpen) {
+            const rowUpdatedAt = meta.cid && timestampMap.get(meta.cid)
+              ? timestampMap.get(meta.cid)
+              : meta.ageMs !== null
+                ? now - meta.ageMs
+                : 0;
+            const passesCutoff = !regroupCutoffMs || (rowUpdatedAt > 0 && rowUpdatedAt > regroupCutoffMs);
             const qualifies =
               meta.running ||
               meta.pinned ||
               meta.unread ||
               (meta.cid && priorityMap.has(meta.cid)) ||
-              (useRecentFallback && meta.ageMs !== null && meta.ageMs >= 0 && meta.ageMs <= RECENT_WINDOW_MS);
+              (useRecentFallback && passesCutoff && meta.ageMs !== null && meta.ageMs >= 0 && meta.ageMs <= RECENT_WINDOW_MS);
             if (!qualifies || (!meta.pinned && nonPinnedIdleCount >= MAX_NON_PINNED_IDLE_PRIORITY)) {
               priorityOpen = false;
             } else {
@@ -1703,6 +1724,7 @@
     const triggerPriorityRegroup = ({ pruneOrder = false } = {}) => {
       priorityMap.clear();
       useRecentFallback = false;
+      saveRegroupCutoff(Date.now());
       if (pruneOrder) {
         const keepActive = new Set();
         document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]').forEach((row) => {
