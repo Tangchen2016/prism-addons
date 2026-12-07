@@ -1341,6 +1341,7 @@
         if (secDropId === 'main-section-header' || secTitle === 'Conversations') {
           sawMainHeader = true;
           nextMainIdx = idx;
+          ensureRegroupButton(el);
         }
 
         const projHdr = el.querySelector('[data-testid="project-header"]');
@@ -1391,7 +1392,7 @@
         let isPriorityToolbar = false;
 
         if (isStatusHeader && expanded) {
-          if (!sawFirstStatusHeader) {
+          if (secHdr && !sawFirstStatusHeader) {
             sawFirstStatusHeader = true;
             nextFirstStatusIdx = idx;
             isPriorityToolbar = true;

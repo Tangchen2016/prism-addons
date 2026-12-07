@@ -286,14 +286,12 @@
 }
 
 /* Unified top "优先事项" toolbar: replace native status label ("正在运行"/"空闲") while keeping add-project & filter buttons */
-[data-ag-pa-priority-toolbar="true"] [data-testid="section-header"] h2 button > span,
-[data-ag-pa-priority-toolbar="true"] [data-testid="project-header"] span {
+[data-ag-pa-priority-toolbar="true"] [data-testid="section-header"] h2 button > span:first-child {
   font-size: 0 !important;
   line-height: 0 !important;
 }
 
-[data-ag-pa-priority-toolbar="true"] [data-testid="section-header"] h2 button > span::before,
-[data-ag-pa-priority-toolbar="true"] [data-testid="project-header"] span::before {
+[data-ag-pa-priority-toolbar="true"] [data-testid="section-header"] h2 button > span:first-child::before {
   content: "优先事项";
   font-size: 12px;
   font-weight: 600;
