@@ -3352,13 +3352,6 @@
       left.appendChild(title);
       left.appendChild(verTag);
 
-      if (state.localShortSha) {
-        const shaTag = document.createElement('span');
-        shaTag.className = 'ag-pa-set-pill';
-        shaTag.textContent = `main @ ${state.localShortSha}`;
-        left.appendChild(shaTag);
-      }
-
       if (state.lastCheck?.hasUpdate && (state.lastCheck.remoteVersion || state.lastCheck.remoteShortSha)) {
         const updTag = document.createElement('span');
         updTag.className = 'ag-pa-set-pill ag-pa-set-pill-warn';
@@ -3397,7 +3390,7 @@
       updInfo.className = 'ag-pa-set-upd-info';
       const updName = document.createElement('div');
       updName.className = 'ag-pa-set-upd-name';
-      updName.textContent = `Prism Addons v${state.pkgVersion || '1.1.0'}${state.localShortSha ? `（main @ ${state.localShortSha}）` : ''}`;
+      updName.textContent = `Prism Addons v${state.pkgVersion || '1.1.0'}`;
       const updSub = document.createElement('div');
       updSub.className = 'ag-pa-set-upd-sub';
       updSub.textContent = '支持从 GitHub 一键拉取最新源码并热重载，自动保留本地配置与历史状态。';
