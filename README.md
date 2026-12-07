@@ -2,6 +2,8 @@
 
 Antigravity 桌面端独立增强守护进程（`ag-pa-*` 命名空间），与 `obsidian-prism` 完全隔离、互不覆盖。
 
+![Prism Addons 侧栏功能预览](./assets/preview-sidebar.png)
+
 ## 功能特性
 
 - **侧栏「优先事项」合并与稳定锁序**（`sidebarDateGroups`）
