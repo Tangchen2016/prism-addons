@@ -1238,8 +1238,20 @@
     const ensureRegroupButton = (toolbarEl) => {
       if (!toolbarEl) return;
       const filterBtn = toolbarEl.querySelector('[data-testid="customize-sidebar-button"]');
-      const actionsWrap = filterBtn?.parentElement;
-      if (!actionsWrap) return;
+      let actionsWrap = filterBtn?.parentElement || null;
+      if (!actionsWrap) {
+        const headerRow =
+          toolbarEl.querySelector('.group\\/section-header') ||
+          toolbarEl.querySelector('[data-testid="section-header"] > div');
+        if (!headerRow) return;
+        const h2 = headerRow.querySelector('h2');
+        actionsWrap = h2?.nextElementSibling || null;
+        if (!actionsWrap) {
+          actionsWrap = document.createElement('div');
+          actionsWrap.className = 'flex items-center justify-end shrink-0 gap-1 -my-1';
+          headerRow.appendChild(actionsWrap);
+        }
+      }
       let btn = actionsWrap.querySelector('[data-testid="ag-pa-regroup-priority-button"]');
       if (!btn) {
         btn = document.createElement('button');
@@ -1262,7 +1274,11 @@
           },
           { signal: ac.signal }
         );
-        actionsWrap.insertBefore(btn, filterBtn);
+        if (filterBtn && filterBtn.parentElement === actionsWrap) {
+          actionsWrap.insertBefore(btn, filterBtn);
+        } else {
+          actionsWrap.appendChild(btn);
+        }
       }
     };
 
