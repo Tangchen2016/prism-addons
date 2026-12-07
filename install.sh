@@ -2,6 +2,7 @@
 set -euo pipefail
 
 REPO_SLUG="Tangchen2016/prism-addons"
+REPO_HTTPS="https://github.com/${REPO_SLUG}.git"
 REPO_SSH="git@github.com:${REPO_SLUG}.git"
 DST_DIR="${HOME}/.gemini/antigravity/prism-addons"
 
@@ -40,12 +41,12 @@ else
   TMP_DIR="$(mktemp -d)"
   SRC_DIR="$TMP_DIR/repo"
   echo "[prism-addons] Fetching ${REPO_SLUG}..."
-  if command -v git >/dev/null 2>&1 && git clone --depth=1 "$REPO_SSH" "$SRC_DIR" >/dev/null 2>&1; then
+  if command -v git >/dev/null 2>&1 && git clone --depth=1 "$REPO_HTTPS" "$SRC_DIR" >/dev/null 2>&1; then
     :
-  elif command -v gh >/dev/null 2>&1 && gh repo clone "$REPO_SLUG" "$SRC_DIR" -- --depth=1 >/dev/null 2>&1; then
+  elif command -v git >/dev/null 2>&1 && git clone --depth=1 "$REPO_SSH" "$SRC_DIR" >/dev/null 2>&1; then
     :
   else
-    echo "[prism-addons] Error: failed to clone ${REPO_SLUG}. Ensure Git SSH or 'gh auth login' is configured." >&2
+    echo "[prism-addons] Error: failed to clone ${REPO_SLUG}. Ensure git and network access are available." >&2
     exit 1
   fi
 fi

@@ -20,16 +20,16 @@ Antigravity 桌面端独立增强守护进程（`ag-pa-*` 命名空间），与 
 前提：本机已安装 Node.js（>= 22）与 `agy` CLI，且 Antigravity 已开启本地 CDP 调试端口。
 
 ```bash
-# SSH 一键拉取并安装（自动初始化配置与开机自启）
-git clone --depth=1 git@github.com:Tangchen2016/prism-addons.git && cd prism-addons && ./install.sh
+curl -fsSL https://raw.githubusercontent.com/Tangchen2016/prism-addons/main/install.sh | bash
 ```
 
-> 若仓库为公开（Public）状态，也可直接执行远程脚本安装：
-> ```bash
-> curl -fsSL https://raw.githubusercontent.com/Tangchen2016/prism-addons/main/install.sh | bash
-> ```
->
-> 重复运行 `./install.sh`（或 `./sync-to-local.sh`）会自动保留你本地的 `config.json` 与 `titles-state.json`，仅更新源码并重载服务。
+或者克隆到本地后安装：
+
+```bash
+git clone --depth=1 https://github.com/Tangchen2016/prism-addons.git && cd prism-addons && ./install.sh
+```
+
+> 重复运行安装命令（或 `./sync-to-local.sh`）会自动保留你本地的 `config.json` 与 `titles-state.json`，仅更新源码并重载服务。
 
 ## 常用命令
 
