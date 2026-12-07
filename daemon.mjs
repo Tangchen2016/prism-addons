@@ -904,7 +904,7 @@ function updateLocalConfig(patch) {
   const tmp = `${CONFIG_PATH}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, CONFIG_PATH);
-  rebuildPayload();
+  rebuildBundleIfNeeded();
   for (const entry of attached.values()) {
     void entry.injectCurrent();
   }
