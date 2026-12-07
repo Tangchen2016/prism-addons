@@ -839,7 +839,7 @@ async function applyRemoteUpdate() {
       localShortSha: sha ? sha.slice(0, 7) : ''
     };
 
-    rebuildPayload();
+    rebuildBundleIfNeeded();
 
     // Defer re-injection & daemon reload until after RPC response reaches the page
     // so pendingRpc never gets wiped mid-call and the card stays expanded.
