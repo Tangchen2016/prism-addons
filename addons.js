@@ -1225,7 +1225,7 @@
           },
           { signal: ac.signal }
         );
-        actionsWrap.insertBefore(btn, actionsWrap.firstChild);
+        actionsWrap.insertBefore(btn, filterBtn);
       }
     };
 
