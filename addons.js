@@ -3216,12 +3216,15 @@
       { key: 'doubleEscStop', label: '双击 Esc 停止生成', desc: '快速连按两次 Esc 中止当前回复' }
     ];
 
+    const OPEN_STATE_KEY = 'ag_pa_settings_open_v1';
+    const NOTICE_STATE_KEY = 'ag_pa_settings_notice_v1';
     const pendingRpc = new Map();
     let rpcSeq = 0;
     let cardEl = null;
     let isOpen = false;
+    try { isOpen = sessionStorage.getItem(OPEN_STATE_KEY) === '1'; } catch {}
     let state = {
-      pkgVersion: '1.1.0',
+      pkgVersion: '1.1.5',
       version: String(boot?.version || ''),
       enabled: true,
       addons: { ...addons },
@@ -3230,6 +3233,14 @@
     };
     let statusMsg = '';
     let statusTone = '';
+    try {
+      const savedNotice = JSON.parse(sessionStorage.getItem(NOTICE_STATE_KEY) || 'null');
+      if (savedNotice && savedNotice.msg && Date.now() - Number(savedNotice.ts || 0) < 15000) {
+        statusMsg = String(savedNotice.msg);
+        statusTone = String(savedNotice.tone || 'ok');
+      }
+      sessionStorage.removeItem(NOTICE_STATE_KEY);
+    } catch {}
     let busyAction = '';
     let mountRaf = 0;
     let disposed = false;
@@ -3351,6 +3362,7 @@
       head.className = 'ag-pa-set-head';
       head.addEventListener('click', () => {
         isOpen = !isOpen;
+        try { sessionStorage.setItem(OPEN_STATE_KEY, isOpen ? '1' : '0'); } catch {}
         renderCard();
         if (isOpen) void refreshState();
       });
@@ -3470,8 +3482,12 @@
           state.localShortSha = res.localShortSha || state.localShortSha;
           state.version = res.version || state.version;
           if (state.lastCheck) state.lastCheck.hasUpdate = false;
-          statusMsg = `已更新至 v${state.pkgVersion}（${res.localShortSha || '最新'}）并完成热加载${res.restartedDaemon ? '（后台服务已自动重载）' : ''}`;
+          statusMsg = `已更新至 v${state.pkgVersion} 并完成热加载${res.restartedDaemon ? '（后台服务已自动重载）' : ''}`;
           statusTone = 'ok';
+          try {
+            sessionStorage.setItem(OPEN_STATE_KEY, '1');
+            sessionStorage.setItem(NOTICE_STATE_KEY, JSON.stringify({ msg: statusMsg, tone: statusTone, ts: Date.now() }));
+          } catch {}
         } else {
           statusMsg = `更新失败：${res?.error || '未知错误'}`;
           statusTone = 'err';

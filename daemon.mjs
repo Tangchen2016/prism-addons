@@ -799,17 +799,19 @@ async function applyRemoteUpdate() {
     const ref = sha || UPDATE_BRANCH;
     const cacheBust = sha ? '' : `?t=${Date.now()}`;
     const downloaded = new Map();
-    for (const file of UPDATE_FILES) {
-      const content = await httpsGetText(
-        `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${ref}/${file}${cacheBust}`,
-        { 'Cache-Control': 'no-cache' },
-        12000
-      );
-      if (!content || content.length < 32) {
-        throw new Error(`下载文件异常: ${file}`);
-      }
-      downloaded.set(file, content);
-    }
+    await Promise.all(
+      UPDATE_FILES.map(async (file) => {
+        const content = await httpsGetText(
+          `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${ref}/${file}${cacheBust}`,
+          { 'Cache-Control': 'no-cache' },
+          15000
+        );
+        if (!content || content.length < 32) {
+          throw new Error(`下载文件异常: ${file}`);
+        }
+        downloaded.set(file, content);
+      })
+    );
 
     const oldDaemon = fs.existsSync(path.join(__dirname, 'daemon.mjs'))
       ? fs.readFileSync(path.join(__dirname, 'daemon.mjs'), 'utf8')
@@ -838,22 +840,26 @@ async function applyRemoteUpdate() {
     };
 
     rebuildPayload();
-    for (const entry of attached.values()) {
-      try { await entry.injectCurrent(); } catch {}
-    }
 
-    if (daemonChanged) {
-      const ctlPath = path.join(__dirname, 'ctl.mjs');
-      setTimeout(() => {
-        try {
-          const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ctlPath, 'reload'], {
-            detached: true,
-            stdio: 'ignore'
-          });
-          child.unref();
-        } catch {}
-      }, 350);
-    }
+    // Defer re-injection & daemon reload until after RPC response reaches the page
+    // so pendingRpc never gets wiped mid-call and the card stays expanded.
+    setTimeout(() => {
+      for (const entry of attached.values()) {
+        try { void entry.injectCurrent(); } catch {}
+      }
+      if (daemonChanged) {
+        const ctlPath = path.join(__dirname, 'ctl.mjs');
+        setTimeout(() => {
+          try {
+            const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ctlPath, 'reload'], {
+              detached: true,
+              stdio: 'ignore'
+            });
+            child.unref();
+          } catch {}
+        }, 250);
+      }
+    }, 220);
 
     return {
       ok: true,
