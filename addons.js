@@ -3199,6 +3199,7 @@
     let cardEl = null;
     let isOpen = false;
     let state = {
+      pkgVersion: '1.1.0',
       version: String(boot?.version || ''),
       enabled: true,
       addons: { ...addons },
@@ -3345,16 +3346,25 @@
 
       const verTag = document.createElement('span');
       verTag.className = 'ag-pa-set-pill';
-      verTag.textContent = state.localShortSha ? `main @ ${state.localShortSha}` : (state.version || 'v1.0.0');
+      verTag.textContent = `v${state.pkgVersion || '1.1.0'}`;
 
       left.appendChild(iconWrap);
       left.appendChild(title);
       left.appendChild(verTag);
 
-      if (state.lastCheck?.hasUpdate && state.lastCheck.remoteShortSha) {
+      if (state.localShortSha) {
+        const shaTag = document.createElement('span');
+        shaTag.className = 'ag-pa-set-pill';
+        shaTag.textContent = `main @ ${state.localShortSha}`;
+        left.appendChild(shaTag);
+      }
+
+      if (state.lastCheck?.hasUpdate && (state.lastCheck.remoteVersion || state.lastCheck.remoteShortSha)) {
         const updTag = document.createElement('span');
         updTag.className = 'ag-pa-set-pill ag-pa-set-pill-warn';
-        updTag.textContent = `新版本 ${state.lastCheck.remoteShortSha}`;
+        updTag.textContent = state.lastCheck.remoteVersion
+          ? `v${state.lastCheck.remoteVersion}`
+          : `新版本 ${state.lastCheck.remoteShortSha}`;
         left.appendChild(updTag);
       }
 
@@ -3387,9 +3397,7 @@
       updInfo.className = 'ag-pa-set-upd-info';
       const updName = document.createElement('div');
       updName.className = 'ag-pa-set-upd-name';
-      updName.textContent = state.localShortSha
-        ? `当前版本 main @ ${state.localShortSha}`
-        : `当前版本 ${state.version || 'v1.0.0'}`;
+      updName.textContent = `Prism Addons v${state.pkgVersion || '1.1.0'}${state.localShortSha ? `（main @ ${state.localShortSha}）` : ''}`;
       const updSub = document.createElement('div');
       updSub.className = 'ag-pa-set-upd-sub';
       updSub.textContent = '支持从 GitHub 一键拉取最新源码并热重载，自动保留本地配置与历史状态。';
@@ -3442,10 +3450,11 @@
         const res = await callSettingsRpc('applyUpdate');
         busyAction = '';
         if (res?.ok) {
+          state.pkgVersion = res.pkgVersion || state.pkgVersion;
           state.localShortSha = res.localShortSha || state.localShortSha;
           state.version = res.version || state.version;
           if (state.lastCheck) state.lastCheck.hasUpdate = false;
-          statusMsg = `已更新至 ${res.localShortSha || '最新版本'} 并完成热加载${res.restartedDaemon ? '（后台服务已自动重载）' : ''}`;
+          statusMsg = `已更新至 v${state.pkgVersion}（${res.localShortSha || '最新'}）并完成热加载${res.restartedDaemon ? '（后台服务已自动重载）' : ''}`;
           statusTone = 'ok';
         } else {
           statusMsg = `更新失败：${res?.error || '未知错误'}`;
@@ -3524,6 +3533,7 @@
       if (disposed || !res?.ok) return;
       state = {
         ...state,
+        pkgVersion: res.pkgVersion || state.pkgVersion,
         version: res.version || state.version,
         enabled: res.enabled !== false,
         addons: res.addons ? { ...res.addons } : state.addons,

@@ -38,6 +38,7 @@ const VERSION_META_PATH = path.join(__dirname, '.version.json');
 const UPDATE_REPO_SLUG = 'Tangchen2016/prism-addons';
 const UPDATE_BRANCH = 'main';
 const UPDATE_FILES = [
+  'package.json',
   'addons.js',
   'addons.css',
   'daemon.mjs',
@@ -46,6 +47,17 @@ const UPDATE_FILES = [
   'title-generator.mjs',
   'agy-openai-bridge.mjs'
 ];
+const PKG_PATH = path.join(__dirname, 'package.json');
+
+function readPkgVersion() {
+  try {
+    if (!fs.existsSync(PKG_PATH)) return '1.0.0';
+    const parsed = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
+    return typeof parsed?.version === 'string' && parsed.version.trim() ? parsed.version.trim() : '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
 const MAX_SUGGESTER_CACHE_ENTRIES = 60;
 const PID_FILE = path.join(os.tmpdir(), 'ag-prism-addons.pid');
 
@@ -709,13 +721,25 @@ async function checkRemoteUpdate() {
       return { ok: false, error: '无效的远端版本信息' };
     }
     const hasUpdate = !local.sha || local.sha.toLowerCase() !== remoteSha.toLowerCase();
+    let remoteVersion = '';
+    try {
+      const pkgRaw = await httpsGetText(
+        `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${remoteSha}/package.json`,
+        {},
+        5000
+      );
+      const pkg = JSON.parse(pkgRaw);
+      if (typeof pkg?.version === 'string') remoteVersion = pkg.version.trim();
+    } catch {}
     cachedUpdateCheck = {
       ok: true,
       hasUpdate,
+      pkgVersion: readPkgVersion(),
       localSha: local.sha,
       localShortSha: local.sha ? local.sha.slice(0, 7) : '',
       remoteSha,
       remoteShortSha: remoteSha.slice(0, 7),
+      remoteVersion,
       remoteMessage,
       remoteDate,
       checkedAt: new Date().toISOString()
@@ -801,6 +825,7 @@ async function applyRemoteUpdate() {
       ok: true,
       updated: true,
       restartedDaemon: daemonChanged,
+      pkgVersion: readPkgVersion(),
       localSha: sha,
       localShortSha: sha.slice(0, 7),
       remoteMessage: check.remoteMessage || '',
@@ -850,6 +875,7 @@ function getSettingsStatePayload() {
   const local = readVersionMeta();
   return {
     ok: true,
+    pkgVersion: readPkgVersion(),
     version: cachedVersion,
     enabled: cachedEnabled,
     titleModel: cachedTitleModel,

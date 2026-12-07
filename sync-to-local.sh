@@ -7,6 +7,7 @@ DST_DIR="${HOME}/.gemini/antigravity/prism-addons"
 mkdir -p "$DST_DIR"
 
 FILES=(
+  package.json
   addons.js
   addons.css
   daemon.mjs

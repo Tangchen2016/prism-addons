@@ -7,6 +7,7 @@ REPO_SSH="git@github.com:${REPO_SLUG}.git"
 DST_DIR="${HOME}/.gemini/antigravity/prism-addons"
 
 FILES=(
+  package.json
   addons.js
   addons.css
   daemon.mjs
