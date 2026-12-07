@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_SLUG="Tangchen2016/prism-addons"
+REPO_SSH="git@github.com:${REPO_SLUG}.git"
+DST_DIR="${HOME}/.gemini/antigravity/prism-addons"
+
+FILES=(
+  addons.js
+  addons.css
+  daemon.mjs
+  ctl.mjs
+  preview-reader.mjs
+  title-generator.mjs
+  agy-openai-bridge.mjs
+)
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "[prism-addons] Error: Node.js (>= 22) is required." >&2
+  exit 1
+fi
+
+SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+
+TMP_DIR=""
+cleanup() {
+  if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
+    rm -rf "$TMP_DIR"
+  fi
+}
+trap cleanup EXIT
+
+if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/addons.js" && -f "$SCRIPT_DIR/ctl.mjs" ]]; then
+  SRC_DIR="$SCRIPT_DIR"
+  echo "[prism-addons] Installing from local directory: $SRC_DIR"
+else
+  TMP_DIR="$(mktemp -d)"
+  SRC_DIR="$TMP_DIR/repo"
+  echo "[prism-addons] Fetching ${REPO_SLUG}..."
+  if command -v git >/dev/null 2>&1 && git clone --depth=1 "$REPO_SSH" "$SRC_DIR" >/dev/null 2>&1; then
+    :
+  elif command -v gh >/dev/null 2>&1 && gh repo clone "$REPO_SLUG" "$SRC_DIR" -- --depth=1 >/dev/null 2>&1; then
+    :
+  else
+    echo "[prism-addons] Error: failed to clone ${REPO_SLUG}. Ensure Git SSH or 'gh auth login' is configured." >&2
+    exit 1
+  fi
+fi
+
+mkdir -p "$DST_DIR"
+for f in "${FILES[@]}"; do
+  cp "$SRC_DIR/$f" "$DST_DIR/$f"
+done
+
+if [[ ! -f "$DST_DIR/config.json" ]]; then
+  cp "$SRC_DIR/config.example.json" "$DST_DIR/config.json"
+  echo "[prism-addons] Created default config: $DST_DIR/config.json"
+else
+  echo "[prism-addons] Preserved existing config: $DST_DIR/config.json"
+fi
+
+echo "[prism-addons] Installing & reloading background service..."
+node "$DST_DIR/ctl.mjs" install
+echo "[prism-addons] Done."
