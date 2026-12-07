@@ -740,15 +740,15 @@ async function checkRemoteUpdate() {
   const localVersion = readPkgVersion();
   const repoHttps = `https://github.com/${UPDATE_REPO_SLUG}.git`;
   try {
-    // Rate-limit-free primary path: git ls-remote + raw.githubusercontent.com (never hits api.github.com 60/hr limit)
-    const [remoteSha, pkgRaw] = await Promise.all([
-      gitLsRemoteHead(repoHttps, UPDATE_BRANCH, 8000),
-      httpsGetText(
-        `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${UPDATE_BRANCH}/package.json?t=${Date.now()}`,
-        { 'Cache-Control': 'no-cache' },
-        9000
-      )
-    ]);
+    // Rate-limit-free & cache-proof: resolve exact HEAD SHA via git ls-remote first,
+    // then fetch immutable package.json by SHA so Fastly CDN never serves stale branch cache.
+    const remoteSha = await gitLsRemoteHead(repoHttps, UPDATE_BRANCH, 8000);
+    const ref = remoteSha || UPDATE_BRANCH;
+    const pkgRaw = await httpsGetText(
+      `https://raw.githubusercontent.com/${UPDATE_REPO_SLUG}/${ref}/package.json`,
+      { 'Cache-Control': 'no-cache' },
+      9000
+    );
 
     let remoteVersion = '';
     try {

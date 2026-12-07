@@ -1,6 +1,6 @@
 {
   "name": "prism-addons",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "private": true,
   "type": "module",
   "description": "Standalone sidebar & UX addons for Antigravity"
