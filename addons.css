@@ -178,8 +178,10 @@
 
 /* 4. Sidebar Status-View 2-Line Conversation Previews */
 .agy-sidebar-row[data-ag-pa-preview="true"] {
-  padding-top: 8px !important;
-  padding-bottom: 8px !important;
+  padding-top: 11px !important;
+  padding-bottom: 11px !important;
+  margin-top: 2px !important;
+  margin-bottom: 2px !important;
   align-items: flex-start !important;
 }
 
