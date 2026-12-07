@@ -1166,6 +1166,67 @@
       document.querySelectorAll('[data-ag-pa-slot-y]').forEach((el) => {
         clearSlotTransform(el);
       });
+      document.querySelectorAll('[data-testid="ag-pa-regroup-priority-button"]').forEach((el) => {
+        el.remove();
+      });
+    };
+
+    const createRegroupIconSvg = () => {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('width', '14');
+      svg.setAttribute('height', '14');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      const paths = [
+        'M3 6h12',
+        'M3 12h9',
+        'M3 18h6',
+        'M18 8v10',
+        'm15 15 3 3 3-3'
+      ];
+      for (const d of paths) {
+        const p = document.createElementNS(ns, 'path');
+        p.setAttribute('d', d);
+        svg.appendChild(p);
+      }
+      return svg;
+    };
+
+    const ensureRegroupButton = (toolbarEl) => {
+      if (!toolbarEl) return;
+      const filterBtn = toolbarEl.querySelector('[data-testid="customize-sidebar-button"]');
+      const actionsWrap = filterBtn?.parentElement;
+      if (!actionsWrap) return;
+      let btn = actionsWrap.querySelector('[data-testid="ag-pa-regroup-priority-button"]');
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ag-pa-regroup-btn';
+        btn.setAttribute('data-testid', 'ag-pa-regroup-priority-button');
+        btn.setAttribute('aria-label', '整理优先事项');
+        btn.title = '整理优先事项（将已读会话归类到日期分组）';
+        btn.appendChild(createRegroupIconSvg());
+        btn.addEventListener(
+          'click',
+          (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            btn.setAttribute('data-ag-pa-pulse', '1');
+            setTimeout(() => {
+              try { btn.removeAttribute('data-ag-pa-pulse'); } catch {}
+            }, 360);
+            triggerPriorityRegroup({ pruneOrder: true });
+          },
+          { signal: ac.signal }
+        );
+        actionsWrap.insertBefore(btn, actionsWrap.firstChild);
+      }
     };
 
     const setAttrIfChanged = (el, name, nextVal) => {
@@ -1320,6 +1381,9 @@
         }
 
         setAttrIfChanged(el, 'data-ag-pa-priority-toolbar', isPriorityToolbar ? 'true' : '');
+        if (isPriorityToolbar) {
+          ensureRegroupButton(el);
+        }
         if (shouldHideHeader) {
           hiddenHeaderIndices.add(idx);
           setAttrIfChanged(el, 'data-ag-pa-hidden-status-header', 'true');
@@ -1613,9 +1677,24 @@
       });
     }
 
-    const triggerPriorityRegroup = () => {
+    const triggerPriorityRegroup = ({ pruneOrder = false } = {}) => {
       priorityMap.clear();
       useRecentFallback = false;
+      if (pruneOrder) {
+        const keepActive = new Set();
+        document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]').forEach((row) => {
+          const cid = String(row.getAttribute('data-cascade-id') || '').trim();
+          if (!cid) return;
+          const running = isRunningRow(row);
+          const unread = isUnreadOrPendingRow(row, running);
+          const pinned = isRowPinned(row);
+          if (running || unread || pinned) {
+            keepActive.add(cid);
+          }
+        });
+        priorityOrder = priorityOrder.filter((cid) => keepActive.has(cid));
+        savePriorityOrder();
+      }
       indexBucketCache.clear();
       lastPriorityRowIndex = -1;
       scheduleSync();
