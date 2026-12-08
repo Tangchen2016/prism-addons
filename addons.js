@@ -188,16 +188,35 @@
       return false;
     };
 
+    const isBrowserHoleActive = () => {
+      const b = document.body;
+      return Boolean(
+        b &&
+          (b.getAttribute('data-has-browser-hole') === 'true' ||
+            b.getAttribute('data-has-drawer-browser-hole') === 'true')
+      );
+    };
+
+    const syncPushWidth = () => {
+      if (!host) return;
+      const panel = host.firstElementChild;
+      const rawW = Math.round(panel?.offsetWidth || panel?.getBoundingClientRect().width || 380);
+      const safeW = Math.max(280, Math.min(rawW, Math.floor(window.innerWidth * 0.45)));
+      host.style.setProperty('--ag-pa-peek-push-w', `${safeW}px`);
+    };
+
     const showPeek = () => {
       if (!host || !isCollapsed()) return;
       if (hasVisibleDialog()) return;
       clearTimers();
+      syncPushWidth();
       if (host.getAttribute('data-ag-pa-collapsed') !== 'true') {
         host.setAttribute('data-ag-pa-collapsed', 'true');
         if (peekRaf) cancelAnimationFrame(peekRaf);
         peekRaf = requestAnimationFrame(() => {
           peekRaf = 0;
           if (host && isCollapsed() && !hasVisibleDialog()) {
+            syncPushWidth();
             host.setAttribute('data-ag-pa-anim', 'true');
             host.setAttribute('data-ag-pa-peek', 'true');
           }
@@ -401,6 +420,18 @@
       (e) => {
         if (isPeeking() && !hasOpenPortalMenu()) {
           scheduleHide(e.clientX <= 4 ? 260 : 200);
+        }
+      },
+      sig
+    );
+    document.addEventListener(
+      'pointerout',
+      (e) => {
+        if (!isPeeking() || !isBrowserHoleActive() || hasOpenPortalMenu()) return;
+        const panel = host?.firstElementChild;
+        if (!panel) return;
+        if (e.relatedTarget === null && (e.target === panel || panel.contains(e.target))) {
+          scheduleHide(220);
         }
       },
       sig
