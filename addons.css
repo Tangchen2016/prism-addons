@@ -15,7 +15,7 @@
   left: auto !important;
   top: 0 !important;
   height: 100% !important;
-  max-width: calc(100vw - 24px) !important;
+  max-width: var(--ag-pa-peek-max-w, calc(100vw - 24px)) !important;
   visibility: visible !important;
   pointer-events: none !important;
   background-color: var(--sidebar, #F7F7F8);
@@ -46,20 +46,6 @@
 
 :is(html[data-ag-cs-theme="dark"], html.dark, body.dark, body.theme-dark) [data-ag-pa-collapsed="true"][data-ag-pa-peek="true"] > :first-child {
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.28) !important;
-}
-
-/* Push-layout fallback while Electron native WebContentsView (browser hole) is active so it never clips the drawer */
-:is(body[data-has-browser-hole="true"], body[data-has-drawer-browser-hole="true"]) [data-ag-pa-collapsed="true"][data-ag-pa-peek="true"] {
-  width: var(--ag-pa-peek-push-w, 380px) !important;
-  pointer-events: auto !important;
-}
-
-:is(body[data-has-browser-hole="true"], body[data-has-drawer-browser-hole="true"]) [data-ag-pa-collapsed="true"][data-ag-pa-peek="true"] > :first-child {
-  left: 0 !important;
-  right: auto !important;
-  width: 100% !important;
-  transform: translate3d(0, 0, 0) !important;
-  transition: opacity 140ms ease-out !important;
 }
 
 /* 2. Double-Esc Stop Floating Toast */

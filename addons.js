@@ -197,26 +197,43 @@
       );
     };
 
-    const syncPushWidth = () => {
+    const getBrowserHoleLeftX = () => {
+      if (!isBrowserHoleActive()) return 0;
+      const els = document.querySelectorAll('[data-has-browser-hole="true"]');
+      let maxLeft = 0;
+      for (let i = 0; i < els.length; i++) {
+        const el = els[i];
+        if (el === document.documentElement || el === document.body) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 100 && r.height > 100 && r.left > maxLeft) {
+          maxLeft = Math.floor(r.left);
+        }
+      }
+      return maxLeft;
+    };
+
+    const syncPeekMaxWidth = () => {
       if (!host) return;
-      const panel = host.firstElementChild;
-      const rawW = Math.round(panel?.offsetWidth || panel?.getBoundingClientRect().width || 380);
-      const safeW = Math.max(280, Math.min(rawW, Math.floor(window.innerWidth * 0.45)));
-      host.style.setProperty('--ag-pa-peek-push-w', `${safeW}px`);
+      const holeLeft = getBrowserHoleLeftX();
+      if (holeLeft >= 240) {
+        host.style.setProperty('--ag-pa-peek-max-w', `${holeLeft - 2}px`);
+      } else {
+        host.style.removeProperty('--ag-pa-peek-max-w');
+      }
     };
 
     const showPeek = () => {
       if (!host || !isCollapsed()) return;
       if (hasVisibleDialog()) return;
       clearTimers();
-      syncPushWidth();
+      syncPeekMaxWidth();
       if (host.getAttribute('data-ag-pa-collapsed') !== 'true') {
         host.setAttribute('data-ag-pa-collapsed', 'true');
         if (peekRaf) cancelAnimationFrame(peekRaf);
         peekRaf = requestAnimationFrame(() => {
           peekRaf = 0;
           if (host && isCollapsed() && !hasVisibleDialog()) {
-            syncPushWidth();
+            syncPeekMaxWidth();
             host.setAttribute('data-ag-pa-anim', 'true');
             host.setAttribute('data-ag-pa-peek', 'true');
           }
