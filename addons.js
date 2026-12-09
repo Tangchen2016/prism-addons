@@ -1292,15 +1292,27 @@
           toolbarEl.querySelector('.group\\/section-header') ||
           toolbarEl.querySelector('[data-testid="section-header"] > div');
         if (!headerRow) return;
-        const h2 = headerRow.querySelector('h2');
-        actionsWrap = h2?.nextElementSibling || null;
+        actionsWrap =
+          headerRow.querySelector('[data-ag-pa-actions-wrap="1"]') ||
+          headerRow.querySelector('h2 + div') ||
+          null;
         if (!actionsWrap) {
           actionsWrap = document.createElement('div');
+          actionsWrap.setAttribute('data-ag-pa-actions-wrap', '1');
           actionsWrap.className = 'flex items-center justify-end shrink-0 gap-1 -my-1';
           headerRow.appendChild(actionsWrap);
         }
       }
-      let btn = actionsWrap.querySelector('[data-testid="ag-pa-regroup-priority-button"]');
+
+      // Enforce strictly one regroup button across the entire sidebar
+      const allBtns = Array.from(document.querySelectorAll('[data-testid="ag-pa-regroup-priority-button"]'));
+      let btn = allBtns.find((el) => actionsWrap.contains(el)) || null;
+      for (let i = 0; i < allBtns.length; i++) {
+        if (allBtns[i] !== btn) {
+          allBtns[i].remove();
+        }
+      }
+
       if (!btn) {
         btn = document.createElement('button');
         btn.type = 'button';
