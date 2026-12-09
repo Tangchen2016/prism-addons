@@ -22,7 +22,8 @@
       suggesterPersist: true,
       doubleEscStop: true,
       inlineMessageEdit: true,
-      autoChineseTitles: true
+      autoChineseTitles: true,
+      quoteAutoFocus: true
     },
     cfg.addons && typeof cfg.addons === 'object' ? cfg.addons : {}
   );
@@ -3282,6 +3283,131 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * 9.5. Selection Quote Auto-Focus Chat Input                         *
+   * ------------------------------------------------------------------ */
+  function mountQuoteAutoFocus() {
+    const ac = new AbortController();
+    const pendingTimers = new Set();
+    let disposed = false;
+
+    const clearPending = () => {
+      for (const id of pendingTimers) clearTimeout(id);
+      pendingTimers.clear();
+    };
+
+    const isVisibleEl = (el) => {
+      if (!el || !el.isConnected) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+
+    const findChatEditor = () => {
+      const box = document.querySelector('[data-testid="agent-input-box"]');
+      const candidates = box
+        ? [
+            ...box.querySelectorAll('[contenteditable="true"][data-lexical-editor]'),
+            ...box.querySelectorAll('[contenteditable="true"]'),
+            ...box.querySelectorAll('textarea')
+          ]
+        : [...document.querySelectorAll('[contenteditable="true"][data-lexical-editor]')];
+      for (const el of candidates) {
+        if (isVisibleEl(el)) return el;
+      }
+      return null;
+    };
+
+    const isCaretInsideEditor = (editor) => {
+      if (!editor) return false;
+      if (document.activeElement !== editor && !editor.contains(document.activeElement)) return false;
+      if (editor.tagName === 'TEXTAREA') return true;
+      const sel = window.getSelection();
+      return Boolean(sel && sel.isCollapsed && sel.anchorNode && editor.contains(sel.anchorNode));
+    };
+
+    const focusEditorEnd = () => {
+      const editor = findChatEditor();
+      if (!editor) return false;
+      if (isCaretInsideEditor(editor)) return true;
+      try {
+        editor.focus({ preventScroll: false });
+      } catch {
+        try { editor.focus(); } catch {}
+      }
+      if (editor.tagName === 'TEXTAREA') {
+        try {
+          const len = editor.value.length;
+          editor.setSelectionRange(len, len);
+        } catch {}
+        return document.activeElement === editor;
+      }
+      try {
+        const sel = window.getSelection();
+        if (sel) {
+          const range = document.createRange();
+          range.selectNodeContents(editor);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      } catch {}
+      return isCaretInsideEditor(editor);
+    };
+
+    const scheduleFocus = () => {
+      if (disposed) return;
+      clearPending();
+      const delays = [0, 45, 130];
+      for (const ms of delays) {
+        const tid = setTimeout(() => {
+          pendingTimers.delete(tid);
+          if (disposed) return;
+          focusEditorEnd();
+        }, ms);
+        pendingTimers.add(tid);
+      }
+    };
+
+    const isQuoteButton = (btn) => {
+      if (!btn || btn.tagName !== 'BUTTON') return false;
+      const tid = btn.getAttribute('data-testid') || '';
+      if (tid === 'selection-btw-button') return false;
+      if (tid === 'selection-quote-button' || tid.includes('quote-button')) return true;
+      if (btn.closest('.agy-selection-pill')) {
+        const txt = (btn.textContent || '').trim();
+        if (/^(引用|quote)\b/i.test(txt)) return true;
+      }
+      return false;
+    };
+
+    const onClick = (ev) => {
+      const target = ev.target instanceof Element ? ev.target : ev.target?.parentElement;
+      const btn = target?.closest?.('button');
+      if (!isQuoteButton(btn)) return;
+      scheduleFocus();
+    };
+
+    const onKeyDown = (ev) => {
+      if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.shiftKey) return;
+      if (String(ev.key || '').toLowerCase() !== 'l') return;
+      const box = document.querySelector('[data-testid="agent-input-box"]');
+      if (box && document.activeElement && box.contains(document.activeElement)) return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+      if (box && sel.anchorNode && box.contains(sel.anchorNode)) return;
+      scheduleFocus();
+    };
+
+    document.addEventListener('click', onClick, { capture: true, signal: ac.signal });
+    document.addEventListener('keydown', onKeyDown, { capture: true, signal: ac.signal });
+
+    cleanupFns.push(() => {
+      disposed = true;
+      clearPending();
+      ac.abort();
+    });
+  }
+
+  /* ------------------------------------------------------------------ *
    * 10. Built-in Appearance Settings Card & One-Click Hot Updater      *
    * ------------------------------------------------------------------ */
   function mountSettingsCard() {
@@ -3292,6 +3418,7 @@
       { key: 'sidebarHoverPeek', label: '侧栏折叠悬停滑出', desc: '折叠侧栏后鼠标贴左边缘自动唤起抽屉' },
       { key: 'collapsedUnreadBadge', label: '折叠未读角标', desc: '侧栏折叠时在顶部按钮显示已完成未读数量' },
       { key: 'autoChineseTitles', label: '自动中文标题兜底', desc: '原生偶发英文标题时自动改写为中文' },
+      { key: 'quoteAutoFocus', label: '引用自动聚焦输入框', desc: '选中文字点击引用或 ⌘L 后自动将光标定位到输入框末尾' },
       { key: 'suggesterPersist', label: '下一步提示词持久化', desc: '跨会话保留输入框中的提示词建议' },
       { key: 'doubleEscStop', label: '双击 Esc 停止生成', desc: '快速连按两次 Esc 中止当前回复' }
     ];
@@ -3716,6 +3843,7 @@
     if (addons.suggesterPersist !== false) mountSuggesterPersistence();
     if (addons.doubleEscStop !== false) mountDoubleEscStop();
     if (addons.inlineMessageEdit !== false) mountInlineMessageEdit();
+    if (addons.quoteAutoFocus !== false) mountQuoteAutoFocus();
   }
 
   if (document.body) {
