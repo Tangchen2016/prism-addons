@@ -363,12 +363,6 @@
   opacity: 0.84;
 }
 
-[data-ag-pa-priority-state="read"] .agy-row-status [data-screenshot-volatile="true"]::before {
-  content: "✓ ";
-  font-size: 11px;
-  opacity: 0.72;
-}
-
 /* 6. Next-Prompt Ghost Suggestion Persistence Fallback Overlay (isolated ag-pa-* namespace) */
 [data-ag-pa-ghost-active="1"] {
   position: relative !important;
