@@ -3321,13 +3321,48 @@
       if (document.activeElement !== editor && !editor.contains(document.activeElement)) return false;
       if (editor.tagName === 'TEXTAREA') return true;
       const sel = window.getSelection();
-      return Boolean(sel && sel.isCollapsed && sel.anchorNode && editor.contains(sel.anchorNode));
+      if (!sel || !sel.isCollapsed || !sel.anchorNode) return false;
+      if (!editor.contains(sel.anchorNode)) return false;
+      // Avoid treating outer root DIV selection as a valid Lexical caret when child blocks exist
+      if (sel.anchorNode === editor && editor.firstChild) return false;
+      return true;
+    };
+
+    const allowStrictFocus = (editor) => {
+      try {
+        window.__agPrismStrictInputFocus?.allowReturnFocus?.(document, editor, 400);
+      } catch {}
+    };
+
+    const placeCaretAtEnd = (editor) => {
+      const sel = window.getSelection();
+      if (!sel) return;
+      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let lastText = null;
+      let cur = null;
+      while ((cur = walker.nextNode())) {
+        if (!cur.parentElement?.closest?.('[contenteditable="false"]')) {
+          lastText = cur;
+        }
+      }
+      const range = document.createRange();
+      if (lastText) {
+        range.setStart(lastText, lastText.textContent.length);
+        range.collapse(true);
+      } else {
+        const target = editor.lastElementChild && editor.lastElementChild.isContentEditable ? editor.lastElementChild : editor;
+        range.selectNodeContents(target);
+        range.collapse(false);
+      }
+      sel.removeAllRanges();
+      sel.addRange(range);
     };
 
     const focusEditorEnd = () => {
       const editor = findChatEditor();
       if (!editor) return false;
       if (isCaretInsideEditor(editor)) return true;
+      allowStrictFocus(editor);
       try {
         editor.focus({ preventScroll: false });
       } catch {
@@ -3340,23 +3375,27 @@
         } catch {}
         return document.activeElement === editor;
       }
-      try {
-        const sel = window.getSelection();
-        if (sel) {
-          const range = document.createRange();
-          range.selectNodeContents(editor);
-          range.collapse(false);
-          sel.removeAllRanges();
-          sel.addRange(range);
-        }
-      } catch {}
+      const lex = editor.__lexicalEditor;
+      if (lex && typeof lex.focus === 'function') {
+        try {
+          allowStrictFocus(editor);
+          lex.focus(undefined, { defaultSelection: 'rootEnd' });
+        } catch {}
+      }
+      if (!isCaretInsideEditor(editor)) {
+        try { placeCaretAtEnd(editor); } catch {}
+      }
+      if (document.activeElement !== editor) {
+        allowStrictFocus(editor);
+        try { editor.focus({ preventScroll: false }); } catch {}
+      }
       return isCaretInsideEditor(editor);
     };
 
     const scheduleFocus = () => {
       if (disposed) return;
       clearPending();
-      const delays = [0, 45, 130];
+      const delays = [16, 70, 160];
       for (const ms of delays) {
         const tid = setTimeout(() => {
           pendingTimers.delete(tid);
