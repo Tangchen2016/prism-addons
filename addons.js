@@ -3436,6 +3436,145 @@
       scheduleFocus();
     };
 
+    const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
+
+    const QUOTE_LABELS = {
+      'zh-CN': '引用',
+      'zh-TW': '引用',
+      ja: '引用',
+      ko: '인용',
+      es: 'Citar',
+      fr: 'Citer',
+      de: 'Zitieren',
+      tr: 'Alıntıla',
+      en: 'Quote'
+    };
+
+    const triggerNativeQuote = () => {
+      const nativeBtn = document.querySelector('[data-testid="selection-quote-button"]');
+      if (nativeBtn && typeof nativeBtn.click === 'function') {
+        try {
+          nativeBtn.click();
+          return true;
+        } catch {}
+      }
+      try {
+        const target = document.activeElement || document.body;
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'l',
+            code: 'KeyL',
+            keyCode: 76,
+            which: 76,
+            metaKey: isMac,
+            ctrlKey: !isMac,
+            bubbles: true,
+            cancelable: true
+          })
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const enhanceContextMenu = (menu) => {
+      if (!menu || !menu.isConnected) return;
+      if (menu.getAttribute('data-ag-cs-ctx-mode') !== 'selection') return;
+      if (menu.querySelector('[data-ctx-action="ag-pa-quote"]')) return;
+
+      const lang = menu.getAttribute('data-ag-cs-ctx-lang') || 'zh-CN';
+      const label = QUOTE_LABELS[lang] || QUOTE_LABELS.en;
+      const NS = 'http://www.w3.org/2000/svg';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ag-cs-ctx-item';
+      btn.setAttribute('role', 'menuitem');
+      btn.setAttribute('data-ctx-action', 'ag-pa-quote');
+
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('width', '14');
+      svg.setAttribute('height', '14');
+      svg.setAttribute('viewBox', '0 0 16 16');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', 'M3.5 5.5h3v3h-3zM6.5 8.5c0 1.8-1 2.8-2.5 3.3M9.5 5.5h3v3h-3zM12.5 8.5c0 1.8-1 2.8-2.5 3.3');
+      svg.appendChild(path);
+      btn.appendChild(svg);
+
+      const span = document.createElement('span');
+      span.textContent = label;
+      btn.appendChild(span);
+
+      const kbd = document.createElement('kbd');
+      kbd.textContent = isMac ? '⌘L' : 'Ctrl+L';
+      btn.appendChild(kbd);
+
+      btn.addEventListener('mouseenter', () => {
+        menu.querySelectorAll('[role="menuitem"][data-active]').forEach((el) => {
+          if (el !== btn) el.removeAttribute('data-active');
+        });
+        btn.setAttribute('data-active', '1');
+      });
+      btn.addEventListener('mouseleave', () => {
+        btn.removeAttribute('data-active');
+      });
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try { window.__agPrismContextMenu?.close?.(); } catch {}
+        if (menu.isConnected) {
+          try { menu.remove(); } catch {}
+        }
+        triggerNativeQuote();
+        scheduleFocus();
+      });
+
+      const copyBtn = menu.querySelector('[data-ctx-action="copy"]');
+      if (copyBtn) {
+        copyBtn.insertAdjacentElement('afterend', btn);
+      } else {
+        const quoteHdr = menu.querySelector('[data-ctx-quote="1"]');
+        if (quoteHdr) quoteHdr.insertAdjacentElement('afterend', btn);
+        else menu.prepend(btn);
+      }
+
+      // Clamp vertical position if extra row pushes menu past bottom edge
+      try {
+        const rc = menu.getBoundingClientRect();
+        const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+        if (rc.bottom > vh - 8) {
+          const curTop = parseFloat(menu.style.top) || rc.top;
+          menu.style.top = `${Math.max(8, Math.round(curTop - (rc.bottom - (vh - 8))))}px`;
+        }
+      } catch {}
+    };
+
+    const scanContextMenus = (rootNode) => {
+      if (!rootNode || rootNode.nodeType !== 1) return;
+      if (rootNode.classList?.contains('ag-cs-ctx-menu')) {
+        enhanceContextMenu(rootNode);
+        return;
+      }
+      if (typeof rootNode.querySelectorAll === 'function') {
+        rootNode.querySelectorAll('.ag-cs-ctx-menu[data-ag-cs-ctx-mode="selection"]').forEach(enhanceContextMenu);
+      }
+    };
+
+    const ctxObs = new MutationObserver((mutations) => {
+      if (disposed) return;
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node.nodeType === 1) scanContextMenus(node);
+        }
+      }
+    });
+    if (document.body) {
+      ctxObs.observe(document.body, { childList: true, subtree: true });
+      scanContextMenus(document.body);
+    }
+
     document.addEventListener('click', onClick, { capture: true, signal: ac.signal });
     document.addEventListener('keydown', onKeyDown, { capture: true, signal: ac.signal });
 
@@ -3443,6 +3582,7 @@
       disposed = true;
       clearPending();
       ac.abort();
+      try { ctxObs.disconnect(); } catch {}
     });
   }
 
@@ -3457,7 +3597,7 @@
       { key: 'sidebarHoverPeek', label: '侧栏折叠悬停滑出', desc: '折叠侧栏后鼠标贴左边缘自动唤起抽屉' },
       { key: 'collapsedUnreadBadge', label: '折叠未读角标', desc: '侧栏折叠时在顶部按钮显示已完成未读数量' },
       { key: 'autoChineseTitles', label: '自动中文标题兜底', desc: '原生偶发英文标题时自动改写为中文' },
-      { key: 'quoteAutoFocus', label: '引用自动聚焦输入框', desc: '选中文字点击引用或 ⌘L 后自动将光标定位到输入框末尾' },
+      { key: 'quoteAutoFocus', label: '引用增强与自动聚焦', desc: '右键菜单追加「引用 ⌘L」，引用后自动将光标定位到输入框末尾' },
       { key: 'suggesterPersist', label: '下一步提示词持久化', desc: '跨会话保留输入框中的提示词建议' },
       { key: 'doubleEscStop', label: '双击 Esc 停止生成', desc: '快速连按两次 Esc 中止当前回复' }
     ];
