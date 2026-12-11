@@ -1059,7 +1059,7 @@
     attachScrollerAndObserver();
     pollTimer = setInterval(() => {
       if (!document.hidden) requestPreviews(true);
-    }, 15000);
+    }, 3000);
 
     applyPreviews();
     requestPreviews(true);

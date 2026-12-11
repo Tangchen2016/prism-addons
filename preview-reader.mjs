@@ -196,26 +196,15 @@ export function readConversationPreviews(cascadeIds, conversationsDir, maxCount 
     let preview = '';
     try {
       db = new DatabaseSync(dbPath, { open: true, readOnly: true, timeout: 200 });
-      const stmt15 = db.prepare('SELECT step_payload FROM steps WHERE step_type = 15 ORDER BY idx DESC LIMIT 600');
-      for (const row of stmt15.iterate()) {
+      const stmt = db.prepare('SELECT step_type, step_payload FROM steps WHERE step_type IN (14, 15) ORDER BY idx DESC LIMIT 600');
+      for (const row of stmt.iterate()) {
         const payload = row && row.step_payload;
         if (!payload) continue;
-        const rawReply = extractStep15ReplyText(Buffer.from(payload));
-        if (rawReply) {
-          preview = cleanPreviewSnippet(rawReply, 140);
+        const buf = Buffer.from(payload);
+        const rawText = row.step_type === 15 ? extractStep15ReplyText(buf) : extractStep14UserText(buf);
+        if (rawText) {
+          preview = cleanPreviewSnippet(rawText, 140);
           if (preview) break;
-        }
-      }
-      if (!preview) {
-        const stmt14 = db.prepare('SELECT step_payload FROM steps WHERE step_type = 14 ORDER BY idx DESC LIMIT 5');
-        for (const row of stmt14.iterate()) {
-          const payload = row && row.step_payload;
-          if (!payload) continue;
-          const rawUser = extractStep14UserText(Buffer.from(payload));
-          if (rawUser) {
-            preview = cleanPreviewSnippet(rawUser, 140);
-            if (preview) break;
-          }
         }
       }
       if (!preview && cached?.preview) {
