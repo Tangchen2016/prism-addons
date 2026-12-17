@@ -94,7 +94,8 @@ async function waitForAntigravityPage(timeoutMs = 15000) {
         p.type === 'page' &&
         p.webSocketDebuggerUrl &&
         typeof p.url === 'string' &&
-        p.url.startsWith('https://127.0.0.1:')
+        /^https?:\/\/127\.0\.0\.1:\d+\//.test(p.url) &&
+        !p.url.startsWith('http://127.0.0.1:4199/')
     );
     if (page) return page;
     await sleep(300);

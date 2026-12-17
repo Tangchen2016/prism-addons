@@ -3301,19 +3301,88 @@
       return r.width > 0 && r.height > 0;
     };
 
-    const findChatEditor = () => {
-      const box = document.querySelector('[data-testid="agent-input-box"]');
-      const candidates = box
-        ? [
-            ...box.querySelectorAll('[contenteditable="true"][data-lexical-editor]'),
-            ...box.querySelectorAll('[contenteditable="true"]'),
-            ...box.querySelectorAll('textarea')
-          ]
-        : [...document.querySelectorAll('[contenteditable="true"][data-lexical-editor]')];
+    const PANE_SCOPE_SEL = [
+      '[data-testid="side-question-tab-content"]',
+      '[data-testid="side-question-panel"]',
+      '[data-side-panel-focus-scope="true"]',
+      '[data-testid="subagent-tab-content"]',
+      '[data-testid="conversation-view"]'
+    ].join(', ');
+
+    let lastSelectionScope = null;
+    let lastSelectionScopeAt = 0;
+
+    const toEl = (node) => (node && node.nodeType === 1 ? node : node?.parentElement || null);
+
+    const resolveScopeFromNode = (node) => {
+      const el = toEl(node);
+      if (!el || !el.isConnected) return null;
+      return el.closest(PANE_SCOPE_SEL) || null;
+    };
+
+    const rememberSelectionScope = () => {
+      try {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || !sel.anchorNode) return;
+        const sc = resolveScopeFromNode(sel.anchorNode) || resolveScopeFromNode(sel.focusNode);
+        if (sc) {
+          lastSelectionScope = sc;
+          lastSelectionScopeAt = Date.now();
+        }
+      } catch {}
+    };
+
+    const resolveQuoteScope = (triggerNode) => {
+      try {
+        const sel = window.getSelection();
+        if (sel && sel.anchorNode) {
+          const sc = resolveScopeFromNode(sel.anchorNode) || resolveScopeFromNode(sel.focusNode);
+          if (sc) return sc;
+        }
+      } catch {}
+      const fromTrigger = resolveScopeFromNode(triggerNode);
+      if (fromTrigger) return fromTrigger;
+      if (lastSelectionScope && lastSelectionScope.isConnected && Date.now() - lastSelectionScopeAt < 8000) {
+        return lastSelectionScope;
+      }
+      return resolveScopeFromNode(document.activeElement);
+    };
+
+    const findVisibleEditorIn = (rootEl) => {
+      if (!rootEl || !rootEl.isConnected) return null;
+      const boxes = [...rootEl.querySelectorAll('[data-testid="agent-input-box"]')];
+      const candidates = [];
+      for (const box of boxes) {
+        candidates.push(
+          ...box.querySelectorAll('[contenteditable="true"][data-lexical-editor]'),
+          ...box.querySelectorAll('[contenteditable="true"]'),
+          ...box.querySelectorAll('textarea')
+        );
+      }
+      if (!candidates.length) {
+        candidates.push(
+          ...rootEl.querySelectorAll('[contenteditable="true"][data-lexical-editor]'),
+          ...rootEl.querySelectorAll('[contenteditable="true"]'),
+          ...rootEl.querySelectorAll('textarea')
+        );
+      }
       for (const el of candidates) {
         if (isVisibleEl(el)) return el;
       }
       return null;
+    };
+
+    const findChatEditor = (scopeEl) => {
+      if (scopeEl) {
+        const scoped = findVisibleEditorIn(scopeEl);
+        if (scoped) return scoped;
+      }
+      const mainView = document.querySelector('[data-testid="conversation-view"]');
+      if (mainView) {
+        const mainEd = findVisibleEditorIn(mainView);
+        if (mainEd) return mainEd;
+      }
+      return findVisibleEditorIn(document.body || document.documentElement);
     };
 
     const isCaretInsideEditor = (editor) => {
@@ -3358,8 +3427,8 @@
       sel.addRange(range);
     };
 
-    const focusEditorEnd = () => {
-      const editor = findChatEditor();
+    const focusEditorEnd = (scopeEl) => {
+      const editor = findChatEditor(scopeEl);
       if (!editor) return false;
       if (isCaretInsideEditor(editor)) return true;
       allowStrictFocus(editor);
@@ -3392,7 +3461,7 @@
       return isCaretInsideEditor(editor);
     };
 
-    const scheduleFocus = () => {
+    const scheduleFocus = (scopeEl) => {
       if (disposed) return;
       clearPending();
       const delays = [16, 70, 160];
@@ -3400,7 +3469,7 @@
         const tid = setTimeout(() => {
           pendingTimers.delete(tid);
           if (disposed) return;
-          focusEditorEnd();
+          focusEditorEnd(scopeEl);
         }, ms);
         pendingTimers.add(tid);
       }
@@ -3422,18 +3491,17 @@
       const target = ev.target instanceof Element ? ev.target : ev.target?.parentElement;
       const btn = target?.closest?.('button');
       if (!isQuoteButton(btn)) return;
-      scheduleFocus();
+      scheduleFocus(resolveQuoteScope(btn));
     };
 
     const onKeyDown = (ev) => {
       if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.shiftKey) return;
       if (String(ev.key || '').toLowerCase() !== 'l') return;
-      const box = document.querySelector('[data-testid="agent-input-box"]');
-      if (box && document.activeElement && box.contains(document.activeElement)) return;
+      if (toEl(document.activeElement)?.closest?.('[data-testid="agent-input-box"]')) return;
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
-      if (box && sel.anchorNode && box.contains(sel.anchorNode)) return;
-      scheduleFocus();
+      if (toEl(sel.anchorNode)?.closest?.('[data-testid="agent-input-box"]')) return;
+      scheduleFocus(resolveQuoteScope(sel.anchorNode));
     };
 
     const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
@@ -3523,12 +3591,13 @@
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const scope = resolveQuoteScope(null);
         try { window.__agPrismContextMenu?.close?.(); } catch {}
         if (menu.isConnected) {
           try { menu.remove(); } catch {}
         }
         triggerNativeQuote();
-        scheduleFocus();
+        scheduleFocus(scope);
       });
 
       const copyBtn = menu.querySelector('[data-ctx-action="copy"]');
@@ -3575,6 +3644,7 @@
       scanContextMenus(document.body);
     }
 
+    document.addEventListener('selectionchange', rememberSelectionScope, { passive: true, signal: ac.signal });
     document.addEventListener('click', onClick, { capture: true, signal: ac.signal });
     document.addEventListener('keydown', onKeyDown, { capture: true, signal: ac.signal });
 
