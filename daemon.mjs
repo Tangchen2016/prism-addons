@@ -153,7 +153,8 @@ let cachedAddons = {
   doubleEscStop: false,
   inlineMessageEdit: false,
   autoChineseTitles: true,
-  quoteAutoFocus: true
+  quoteAutoFocus: true,
+  sideQuestionBadge: true
 };
 let cachedTitleModel = 'gemini-3.8-flash-low';
 
@@ -261,7 +262,8 @@ function rebuildBundleIfNeeded() {
       doubleEscStop: true,
       inlineMessageEdit: true,
       autoChineseTitles: true,
-      quoteAutoFocus: true
+      quoteAutoFocus: true,
+      sideQuestionBadge: true
     },
     cfg?.addons && typeof cfg.addons === 'object' ? cfg.addons : {}
   );
@@ -629,7 +631,8 @@ const ALLOWED_ADDON_KEYS = new Set([
   'agyBridge',
   'doubleEscStop',
   'inlineMessageEdit',
-  'quoteAutoFocus'
+  'quoteAutoFocus',
+  'sideQuestionBadge'
 ]);
 
 function readVersionMeta() {

@@ -23,7 +23,8 @@
       doubleEscStop: true,
       inlineMessageEdit: true,
       autoChineseTitles: true,
-      quoteAutoFocus: true
+      quoteAutoFocus: true,
+      sideQuestionBadge: true
     },
     cfg.addons && typeof cfg.addons === 'object' ? cfg.addons : {}
   );
@@ -3759,6 +3760,367 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * 9.6. Side Question (/btw) Running & Completed-Unread Indicators    *
+   * ------------------------------------------------------------------ */
+  function mountSideQuestionBadge() {
+    const UNREAD_KEY = 'ag_pa_sq_unread_v1';
+    const RUNNING_STR_RE = /running|canceling|busy|streaming|in_progress|loading/i;
+    const ac = new AbortController();
+    let disposed = false;
+    let pollTimer = null;
+    let syncRaf = 0;
+    let cachedStoreRef = null;
+    let cachedMgrRef = null;
+
+    const prevRunning = new Set();
+    const unreadMap = new Map(); // sqId -> { parentId, completedAt }
+
+    const loadUnread = () => {
+      try {
+        const raw = localStorage.getItem(UNREAD_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return;
+        const now = Date.now();
+        for (const [sqId, info] of Object.entries(parsed)) {
+          if (!sqId || !info || typeof info !== 'object') continue;
+          const completedAt = Number(info.completedAt || 0);
+          if (completedAt > 0 && now - completedAt > 7 * 86400 * 1000) continue;
+          unreadMap.set(sqId, { parentId: String(info.parentId || ''), completedAt: completedAt || now });
+        }
+      } catch {}
+    };
+
+    const saveUnread = () => {
+      try {
+        const obj = {};
+        for (const [sqId, info] of unreadMap.entries()) {
+          obj[sqId] = info;
+        }
+        localStorage.setItem(UNREAD_KEY, JSON.stringify(obj));
+      } catch {}
+    };
+
+    const findHostSingletons = () => {
+      let store = null;
+      let mgr = null;
+      try {
+        const cs = cachedStoreRef?.deref?.();
+        if (cs && typeof cs.getState === 'function') store = cs;
+      } catch {}
+      try {
+        const cm = cachedMgrRef?.deref?.();
+        if (cm && typeof cm.getAgentStates === 'function') mgr = cm;
+      } catch {}
+      if (store && mgr) return { store, mgr };
+      try {
+        const root = document.getElementById('root') || document.body;
+        if (!root) return { store, mgr };
+        const rk = Object.keys(root).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+        if (!rk || !root[rk]) return { store, mgr };
+        const q = [root[rk]];
+        let qi = 0;
+        while (qi < q.length && qi < 10000) {
+          const f = q[qi++];
+          if (!f) continue;
+          if (!store) {
+            const s = f.memoizedProps?.store || f.memoizedProps?.value?.store;
+            if (s && typeof s.getState === 'function') {
+              store = s;
+              cachedStoreRef = typeof WeakRef === 'function' ? new WeakRef(s) : { deref: () => s };
+            }
+          }
+          if (!mgr) {
+            const v = f.memoizedProps?.value;
+            if (v && typeof v === 'object' && typeof v.getAgentStates === 'function') {
+              mgr = v;
+              cachedMgrRef = typeof WeakRef === 'function' ? new WeakRef(v) : { deref: () => v };
+            }
+          }
+          if (store && mgr) break;
+          if (f.child) q.push(f.child);
+          if (f.sibling) q.push(f.sibling);
+        }
+      } catch {}
+      return { store, mgr };
+    };
+
+    const getCurrentConversationId = () => {
+      try {
+        const m = String(window.location?.pathname || '').match(/\/c\/([^/?#]+)/);
+        if (m?.[1]) return decodeURIComponent(m[1]);
+      } catch {}
+      const selRow = document.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
+      return String(selRow?.getAttribute('data-cascade-id') || '').trim();
+    };
+
+    const isStatusRunning = (obj) => {
+      if (!obj || typeof obj !== 'object') return false;
+      if (obj.running === true || obj.isRunning === true || obj.streaming === true || obj.isStreaming === true || obj.inProgress === true || obj.loading === true) {
+        return true;
+      }
+      for (const k of ['status', 'cascadeStatus', 'runState', 'state']) {
+        const val = obj[k];
+        if (val === undefined || val === null) continue;
+        if (typeof val === 'number' && val === 2) return true;
+        if (typeof val === 'string' && RUNNING_STR_RE.test(val)) return true;
+      }
+      return false;
+    };
+
+    const readEphemeralData = (state, sqId) => {
+      const queries = state?.ephemeralForkTrajectoriesApi?.queries;
+      if (!queries || typeof queries !== 'object') return null;
+      if (queries[sqId]?.data) return queries[sqId].data;
+      const keys = Object.keys(queries);
+      for (let i = 0; i < keys.length && i < 64; i++) {
+        const k = keys[i];
+        const q = queries[k];
+        if (!q || typeof q !== 'object') continue;
+        const arg = q.originalArgs;
+        if (arg === sqId || arg?.cascadeId === sqId || k.includes(sqId)) return q.data || null;
+      }
+      return null;
+    };
+
+    const hasVisibleStopInSideQuestionDom = () => {
+      const scope = document.querySelector('[data-testid="side-question-tab-content"], [data-testid="side-question-panel"]');
+      if (!scope) return false;
+      const r = scope.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return false;
+      const stopBtn = scope.querySelector(
+        '[data-testid="cancel-button"], [data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"], button[aria-label*="中止"]'
+      );
+      if (!stopBtn) return false;
+      const sr = stopBtn.getBoundingClientRect();
+      return sr.width > 0 && sr.height > 0;
+    };
+
+    const isSqRunning = (sqId, state, mgr, isVisibleActiveTab) => {
+      if (sqId && mgr) {
+        try {
+          const prov = typeof mgr.peek === 'function' ? mgr.peek(sqId) : null;
+          const stObj = prov && typeof prov.getState === 'function' ? prov.getState() : prov;
+          if (isStatusRunning(stObj)) return true;
+        } catch {}
+      }
+      if (sqId && state) {
+        if (isStatusRunning(readEphemeralData(state, sqId))) return true;
+        const ts = state.trajectorySummaries;
+        if (ts?.indexes?.active?.[sqId] || isStatusRunning(ts?.summaries?.[sqId])) return true;
+        const sqHit = state.sideQuestion?.states?.[sqId] || state.sideQuestion?.byId?.[sqId] || state.sideQuestion?.sessions?.[sqId];
+        if (isStatusRunning(sqHit)) return true;
+      }
+      if (isVisibleActiveTab && hasVisibleStopInSideQuestionDom()) return true;
+      return false;
+    };
+
+    const setCornerBadge = (btn, mode, count, titleText) => {
+      if (!btn || !btn.isConnected) return;
+      const existing = btn.querySelector(':scope > .ag-pa-sq-corner');
+      if (!mode) {
+        if (existing) existing.remove();
+        btn.removeAttribute('data-ag-pa-sq-host');
+        return;
+      }
+      btn.setAttribute('data-ag-pa-sq-host', mode);
+      let badge = existing;
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'ag-pa-sq-corner';
+        badge.setAttribute('aria-hidden', 'true');
+        btn.appendChild(badge);
+      }
+      if (badge.getAttribute('data-mode') !== mode) badge.setAttribute('data-mode', mode);
+      const label = count > 1 ? String(count > 9 ? '9+' : count) : '';
+      if (badge.textContent !== label) badge.textContent = label;
+      if (titleText && badge.getAttribute('title') !== titleText) badge.setAttribute('title', titleText);
+    };
+
+    const syncSideQuestionIndicators = () => {
+      if (disposed) return;
+      const { store, mgr } = findHostSingletons();
+      if (!store) return;
+      let state;
+      try {
+        state = store.getState();
+      } catch {
+        return;
+      }
+
+      const curCid = getCurrentConversationId();
+      const panesV2 = state?.sidePanelV2?.conversationPanes || {};
+      const panesOpen = state?.sidePanel?.conversationPanes || {};
+      const curRunning = new Set();
+      const allKnownSqIds = new Set();
+      const runningByParent = new Map(); // parentId -> count
+      const unreadByParent = new Map(); // parentId -> count
+      const sqStatusById = new Map(); // sqId -> 'running' | 'unread'
+      let unreadDirty = false;
+
+      for (const [paneCid, pane] of Object.entries(panesV2)) {
+        const tabs = Array.isArray(pane?.tabs) ? pane.tabs : [];
+        const isPaneOpen = Boolean(panesOpen?.[paneCid]?.isPaneOpen);
+        const activeTabId = String(pane?.activeTabId || '');
+
+        for (let i = 0; i < tabs.length; i++) {
+          const tab = tabs[i];
+          const tabId = String(tab?.id || '');
+          const isSqTab = tab?.content?.type === 'sideQuestionView' || tabId.startsWith('side_question__');
+          if (!isSqTab) continue;
+          const sqId = String(
+            tab?.content?.sideQuestionView?.cascadeId ||
+            (tabId.startsWith('side_question__') ? tabId.slice('side_question__'.length) : '')
+          ).trim();
+          if (!sqId || sqId.toLowerCase() === 'draft') continue;
+          const parentId = String(tab?.content?.sideQuestionView?.parentCascadeId || paneCid || '').trim();
+          if (!parentId) continue;
+
+          allKnownSqIds.add(sqId);
+          const isVisibleActiveTab = Boolean(
+            !document.hidden && curCid && curCid === parentId && isPaneOpen && activeTabId === tabId
+          );
+          const running = isSqRunning(sqId, state, mgr, isVisibleActiveTab);
+
+          if (running) {
+            curRunning.add(sqId);
+            sqStatusById.set(sqId, 'running');
+            runningByParent.set(parentId, (runningByParent.get(parentId) || 0) + 1);
+            if (unreadMap.delete(sqId)) unreadDirty = true;
+          } else {
+            if (prevRunning.has(sqId) && !isVisibleActiveTab) {
+              unreadMap.set(sqId, { parentId, completedAt: Date.now() });
+              unreadDirty = true;
+            }
+            if (isVisibleActiveTab && unreadMap.delete(sqId)) {
+              unreadDirty = true;
+            }
+          }
+        }
+      }
+
+      // Prune closed/removed side-question tabs from unreadMap
+      for (const [sqId, info] of [...unreadMap.entries()]) {
+        if (allKnownSqIds.size > 0 && !allKnownSqIds.has(sqId)) {
+          unreadMap.delete(sqId);
+          unreadDirty = true;
+          continue;
+        }
+        if (!curRunning.has(sqId)) {
+          sqStatusById.set(sqId, 'unread');
+          if (info.parentId) {
+            unreadByParent.set(info.parentId, (unreadByParent.get(info.parentId) || 0) + 1);
+          }
+        }
+      }
+
+      prevRunning.clear();
+      for (const id of curRunning) prevRunning.add(id);
+      if (unreadDirty) saveUnread();
+
+      // 1. Render compact pill on parent conversation rows in the left sidebar
+      const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const cid = String(row.getAttribute('data-cascade-id') || '').trim();
+        const rCnt = runningByParent.get(cid) || 0;
+        const uCnt = unreadByParent.get(cid) || 0;
+        const mode = rCnt > 0 ? 'running' : uCnt > 0 ? 'unread' : '';
+        const count = rCnt > 0 ? rCnt : uCnt;
+        const titleWrap = row.querySelector(':scope > div.grow > div.flex-col > :first-child');
+        const existing = row.querySelector('.ag-pa-sq-row-badge');
+        if (!mode || !titleWrap) {
+          if (existing) existing.remove();
+          continue;
+        }
+        let badge = existing;
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'ag-pa-sq-row-badge';
+          const dot = document.createElement('span');
+          dot.className = 'ag-pa-sq-dot';
+          const txt = document.createElement('span');
+          txt.className = 'ag-pa-sq-txt';
+          badge.appendChild(dot);
+          badge.appendChild(txt);
+          titleWrap.appendChild(badge);
+        }
+        if (badge.getAttribute('data-mode') !== mode) badge.setAttribute('data-mode', mode);
+        const label = count > 1 ? `旁路 ${count}` : '旁路';
+        const txtEl = badge.querySelector('.ag-pa-sq-txt');
+        if (txtEl && txtEl.textContent !== label) txtEl.textContent = label;
+        const tip = mode === 'running' ? `旁路提问运行中 (${count})` : `旁路提问已完成未读 (${count})`;
+        if (badge.getAttribute('title') !== tip) badge.setAttribute('title', tip);
+      }
+
+      // 2. Render corner indicator on top-right side-panel & overview toggle buttons for current conversation
+      const curRunCnt = curCid ? (runningByParent.get(curCid) || 0) : 0;
+      const curUnreadCnt = curCid ? (unreadByParent.get(curCid) || 0) : 0;
+      const curPaneOpen = Boolean(curCid && panesOpen?.[curCid]?.isPaneOpen);
+      const curActiveTabId = String(panesV2?.[curCid]?.activeTabId || '');
+      const curActiveIsSq = curActiveTabId.startsWith('side_question__');
+      const curMode = curRunCnt > 0 ? 'running' : curUnreadCnt > 0 ? 'unread' : '';
+      const curCnt = curRunCnt > 0 ? curRunCnt : curUnreadCnt;
+      const curTip = curMode === 'running' ? `当前会话有 ${curCnt} 个旁路提问运行中` : curMode === 'unread' ? `当前会话有 ${curCnt} 个旁路提问已完成未读` : '';
+
+      const auxBtn = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+      const showAuxCorner = Boolean(curMode && (!curPaneOpen || !curActiveIsSq || curCnt > 1));
+      setCornerBadge(auxBtn, showAuxCorner ? curMode : '', curCnt, curTip);
+
+      const ovBtn = document.querySelector('[data-testid="toggle-overview-panel"]');
+      const ovOpen = Boolean(document.querySelector('[data-testid="overview-panel-content"]'));
+      setCornerBadge(ovBtn, curMode && !ovOpen ? curMode : '', curCnt, curTip);
+
+      // 3. Mark individual side-question tab buttons in right panel (if visible)
+      const tabBtns = document.querySelectorAll('[role="tab"], [data-ag-vtabs-tab="1"]');
+      for (let i = 0; i < tabBtns.length; i++) {
+        const tb = tabBtns[i];
+        const rawId = String(tb.getAttribute('data-tab-id') || tb.getAttribute('id') || tb.getAttribute('data-ag-vtabs-id') || '');
+        let matchedMode = '';
+        if (rawId) {
+          for (const [sqId, st] of sqStatusById.entries()) {
+            if (rawId.includes(sqId)) {
+              matchedMode = st;
+              break;
+            }
+          }
+        }
+        if (matchedMode) {
+          if (tb.getAttribute('data-ag-pa-sq-tab') !== matchedMode) tb.setAttribute('data-ag-pa-sq-tab', matchedMode);
+        } else if (tb.hasAttribute('data-ag-pa-sq-tab')) {
+          tb.removeAttribute('data-ag-pa-sq-tab');
+        }
+      }
+    };
+
+    const scheduleSync = () => {
+      if (disposed || syncRaf) return;
+      syncRaf = requestAnimationFrame(() => {
+        syncRaf = 0;
+        syncSideQuestionIndicators();
+      });
+    };
+
+    loadUnread();
+    pollTimer = setInterval(syncSideQuestionIndicators, 1500);
+    document.addEventListener('visibilitychange', scheduleSync, { passive: true, signal: ac.signal });
+    window.addEventListener('popstate', scheduleSync, { passive: true, signal: ac.signal });
+    syncSideQuestionIndicators();
+
+    cleanupFns.push(() => {
+      disposed = true;
+      ac.abort();
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = null;
+      if (syncRaf) cancelAnimationFrame(syncRaf);
+      syncRaf = 0;
+      document.querySelectorAll('.ag-pa-sq-row-badge, .ag-pa-sq-corner').forEach((el) => el.remove());
+      document.querySelectorAll('[data-ag-pa-sq-host]').forEach((el) => el.removeAttribute('data-ag-pa-sq-host'));
+      document.querySelectorAll('[data-ag-pa-sq-tab]').forEach((el) => el.removeAttribute('data-ag-pa-sq-tab'));
+    });
+  }
+
+  /* ------------------------------------------------------------------ *
    * 10. Built-in Appearance Settings Card & One-Click Hot Updater      *
    * ------------------------------------------------------------------ */
   function mountSettingsCard() {
@@ -3768,6 +4130,7 @@
       { key: 'conversationPreviews', label: '侧栏两行回复预览', desc: '在会话标题下方展示最新两行回复摘要' },
       { key: 'sidebarHoverPeek', label: '侧栏折叠悬停滑出', desc: '折叠侧栏后鼠标贴左边缘自动唤起抽屉' },
       { key: 'collapsedUnreadBadge', label: '折叠未读角标', desc: '侧栏折叠时在顶部按钮显示已完成未读数量' },
+      { key: 'sideQuestionBadge', label: '旁路提问运行与未读提示', desc: '旁路提问运行中或已完成未读时在侧栏与右上角显示徽标' },
       { key: 'autoChineseTitles', label: '自动中文标题兜底', desc: '原生偶发英文标题时自动改写为中文' },
       { key: 'quoteAutoFocus', label: '引用增强与自动聚焦', desc: '右键菜单追加「引用 ⌘L」，引用后自动将光标定位到输入框末尾' },
       { key: 'suggesterPersist', label: '下一步提示词持久化', desc: '跨会话保留输入框中的提示词建议' },
@@ -4195,6 +4558,7 @@
     if (addons.doubleEscStop !== false) mountDoubleEscStop();
     if (addons.inlineMessageEdit !== false) mountInlineMessageEdit();
     if (addons.quoteAutoFocus !== false) mountQuoteAutoFocus();
+    if (addons.sideQuestionBadge !== false) mountSideQuestionBadge();
   }
 
   if (document.body) {
