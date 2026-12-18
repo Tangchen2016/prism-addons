@@ -965,6 +965,105 @@
       return false;
     };
 
+    let cachedStoreRef = null;
+    const findReduxStore = () => {
+      try {
+        const cached = cachedStoreRef?.deref?.();
+        if (cached && typeof cached.getState === 'function') return cached;
+      } catch {}
+      try {
+        const root = document.getElementById('root') || document.body;
+        if (!root) return null;
+        const rk = Object.keys(root).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+        if (!rk || !root[rk]) return null;
+        const q = [root[rk]];
+        let qi = 0;
+        while (qi < q.length && qi < 8000) {
+          const f = q[qi++];
+          if (!f) continue;
+          const s = f.memoizedProps?.store || f.memoizedProps?.value?.store;
+          if (s && typeof s.getState === 'function') {
+            cachedStoreRef = typeof WeakRef === 'function' ? new WeakRef(s) : { deref: () => s };
+            return s;
+          }
+          if (f.child) q.push(f.child);
+          if (f.sibling) q.push(f.sibling);
+        }
+      } catch {}
+      return null;
+    };
+
+    const getFolderLabelForCascade = (cid) => {
+      if (!cid) return '';
+      const st = findReduxStore();
+      if (!st) return '';
+      try {
+        const state = st.getState();
+        const sum = state?.trajectorySummaries?.summaries?.[cid];
+        if (!sum) return '';
+        const projects = state?.sidebarProjects?.projects || [];
+        if (sum.projectId) {
+          const p = projects.find((x) => x && x.id === sum.projectId);
+          if (p?.name) return String(p.name).trim();
+        }
+        const ws = Array.isArray(sum.workspaces) ? sum.workspaces[0] : null;
+        const rawUri = String(ws?.workspaceFolderAbsoluteUri || '').replace(/\/+$/, '');
+        if (!rawUri) return String(ws?.repository?.computedName || '').trim();
+        const normUri = (() => {
+          try { return decodeURIComponent(rawUri).toLowerCase(); } catch { return rawUri.toLowerCase(); }
+        })();
+        for (let i = 0; i < projects.length; i++) {
+          const p = projects[i];
+          const uris = Array.isArray(p?.folderUris) ? p.folderUris : [];
+          for (let j = 0; j < uris.length; j++) {
+            const nu = (() => {
+              const s = String(uris[j] || '').replace(/\/+$/, '');
+              try { return decodeURIComponent(s).toLowerCase(); } catch { return s.toLowerCase(); }
+            })();
+            if (nu && nu === normUri && p.name) return String(p.name).trim();
+          }
+        }
+        const last = rawUri.split('/').pop() || '';
+        try { return decodeURIComponent(last).trim(); } catch { return last.trim(); }
+      } catch {
+        return '';
+      }
+    };
+
+    const syncPinnedFolderBadge = (row, col, cid) => {
+      const existingBadge = col.querySelector(':scope > .ag-pa-pinned-subtext');
+      const isPinned = row.getAttribute('data-pinned') === 'true';
+      const hasNativeSubtext =
+        Boolean((row.getAttribute('data-subtext') || '').trim()) ||
+        Boolean(col.querySelector(':scope > span:not(.ag-pa-pinned-subtext) [data-project-glyph="folder"]'));
+      if (!isPinned || hasNativeSubtext) {
+        if (existingBadge) existingBadge.remove();
+        return;
+      }
+      const label = getFolderLabelForCascade(cid);
+      if (!label) {
+        if (existingBadge) existingBadge.remove();
+        return;
+      }
+      let badge = existingBadge;
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'ag-pa-pinned-subtext flex items-center gap-1 w-full min-w-0 text-sm text-left text-muted-foreground select-none';
+        const glyph = document.createElement('span');
+        glyph.setAttribute('data-project-glyph', 'folder');
+        glyph.setAttribute('aria-hidden', 'true');
+        const txt = document.createElement('span');
+        txt.className = 'min-w-0 truncate';
+        badge.appendChild(glyph);
+        badge.appendChild(txt);
+        const prevEl = col.querySelector(':scope > .ag-pa-preview');
+        if (prevEl) col.insertBefore(badge, prevEl);
+        else col.appendChild(badge);
+      }
+      const txtEl = badge.querySelector(':scope > span.truncate') || badge.lastElementChild;
+      if (txtEl && txtEl.textContent !== label) txtEl.textContent = label;
+    };
+
     const applyPreviews = () => {
       const statusView = isStatusView();
       const rows = document.querySelectorAll('.agy-sidebar-row[data-cascade-id], [data-testid="conversation-row-sidebar"][data-cascade-id]');
@@ -972,6 +1071,7 @@
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
           row.querySelector('.ag-pa-preview')?.remove();
+          row.querySelector('.ag-pa-pinned-subtext')?.remove();
           if (row.hasAttribute('data-ag-pa-preview')) row.removeAttribute('data-ag-pa-preview');
         }
         return;
@@ -982,6 +1082,7 @@
         const text = cid ? (previewMap.get(cid) || '') : '';
         const col = row.querySelector(':scope > div.grow > div.flex-col');
         if (!col) continue;
+        syncPinnedFolderBadge(row, col, cid);
         const existing = col.querySelector(':scope > .ag-pa-preview');
         if (text) {
           let el = existing;
@@ -1075,6 +1176,7 @@
       observedTarget = null;
       scrollerEl = null;
       document.querySelectorAll('.ag-pa-preview').forEach((el) => el.remove());
+      document.querySelectorAll('.ag-pa-pinned-subtext').forEach((el) => el.remove());
       document.querySelectorAll('[data-ag-pa-preview]').forEach((el) => el.removeAttribute('data-ag-pa-preview'));
       try { delete window.__ag_pa_render_previews; } catch { window.__ag_pa_render_previews = null; }
     });
