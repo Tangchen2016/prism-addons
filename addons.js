@@ -52,7 +52,11 @@
   }
 
   const cleanupFns = [];
+  const sqParentStateMap = new Map(); // parentCid -> 'running' | 'unread'
+  let onSqParentStateChange = null;
   window.__ag_prism_addons_cleanup = () => {
+    sqParentStateMap.clear();
+    onSqParentStateChange = null;
     for (let i = cleanupFns.length - 1; i >= 0; i--) {
       try { cleanupFns[i](); } catch {}
     }
@@ -1166,7 +1170,10 @@
     applyPreviews();
     requestPreviews(true);
 
+    onSqParentStateChange = scheduleSync;
+
     cleanupFns.push(() => {
+      if (onSqParentStateChange === scheduleSync) onSqParentStateChange = null;
       ac.abort();
       clearInterval(pollTimer);
       pollTimer = null;
@@ -1640,11 +1647,13 @@
         const row = el.querySelector('[data-testid="conversation-row-sidebar"]');
         if (!row) continue;
         const cid = String(row.getAttribute('data-cascade-id') || '').trim();
-        const running = isRunningRow(row);
-        const unread = isUnreadOrPendingRow(row, running);
+        const sqState = cid ? (sqParentStateMap.get(cid) || '') : '';
+        const nativeRunning = isRunningRow(row);
+        const running = nativeRunning || sqState === 'running';
+        const unread = isUnreadOrPendingRow(row, nativeRunning) || sqState === 'unread';
         const pinned = isRowPinned(row);
         const ageMs = getRowAgeMs(row, cid, now);
-        rowMetaByIdx.set(idx, { idx, el, row, cid, running, unread, pinned, ageMs });
+        rowMetaByIdx.set(idx, { idx, el, row, cid, running, unread, pinned, ageMs, sqPromoted: Boolean(sqState) });
         if (cid && (running || unread)) {
           priorityMap.set(cid, now);
           activeCidsNow.add(cid);
@@ -1712,17 +1721,18 @@
         }
       }
 
-      // Collect priority rows and maintain Codex-style stable ordering:
+      // Collect priority rows and maintain stable ordering:
       // - Existing priority conversations NEVER jump on running/unread/read transitions
-      // - Newly entering priority conversations are placed at the very top
+      // - Newly entering priority conversations (including side-question promoted ones) are placed at the very top
       const priorityMetas = [];
+      const nonPriorityMetas = [];
       const hasPriorityToolbar = firstStatusHeaderIndex >= 0;
 
       for (let i = 0; i < items.length; i++) {
         const { idx } = items[i];
         const meta = rowMetaByIdx.get(idx);
         if (!meta) continue;
-        const { el, row, cid, running, unread, pinned, ageMs } = meta;
+        const { el, row, cid, running, unread, pinned, ageMs, sqPromoted } = meta;
         const host = row.parentElement;
         if (!host) continue;
 
@@ -1741,7 +1751,7 @@
         const inActiveSection = !inArchived && idleHeaderIndex >= 0 && idx < idleHeaderIndex;
         const inPriority =
           !inArchived &&
-          (inActiveSection || (lastPriorityRowIndex >= 0 && idx <= lastPriorityRowIndex));
+          (inActiveSection || (lastPriorityRowIndex >= 0 && idx <= lastPriorityRowIndex) || Boolean(sqPromoted));
 
         let bucket = '';
         let priorityState = '';
@@ -1764,6 +1774,7 @@
         setAttrIfChanged(row, 'data-ag-pa-priority-state', priorityState);
 
         if (!inPriority) {
+          if (!inArchived) nonPriorityMetas.push({ meta, host, bucket });
           clearSlotTransform(el);
         }
 
@@ -1781,6 +1792,8 @@
           setAttrIfChanged(host, 'data-ag-pa-date-first', '');
           continue;
         }
+
+        if (!inArchived) continue;
 
         let prevIdx = idx - 1;
         while (prevIdx >= 0 && hiddenHeaderIndices.has(prevIdx)) {
@@ -1812,6 +1825,27 @@
           setAttrIfChanged(host, 'data-ag-pa-date-group', '');
           setAttrIfChanged(host, 'data-ag-pa-date-first', '');
         }
+      }
+
+      // Assign calendar day headers across non-priority rows (handles promoted rows cleanly)
+      let prevNonPrioBucket = priorityMetas.length > 0 ? '优先事项' : '';
+      for (let i = 0; i < nonPriorityMetas.length; i++) {
+        const { host, bucket } = nonPriorityMetas[i];
+        if (!bucket) {
+          setAttrIfChanged(host, 'data-ag-pa-date-group', '');
+          setAttrIfChanged(host, 'data-ag-pa-date-first', '');
+          continue;
+        }
+        const isFirst = i === 0 && priorityMetas.length === 0;
+        const showHeader = isFirst || (prevNonPrioBucket !== '' && prevNonPrioBucket !== bucket) || (i === 0 && priorityMetas.length > 0);
+        if (showHeader) {
+          setAttrIfChanged(host, 'data-ag-pa-date-group', bucket);
+          setAttrIfChanged(host, 'data-ag-pa-date-first', isFirst ? 'true' : '');
+        } else {
+          setAttrIfChanged(host, 'data-ag-pa-date-group', '');
+          setAttrIfChanged(host, 'data-ag-pa-date-first', '');
+        }
+        prevNonPrioBucket = bucket;
       }
 
       // Apply stable Codex slot ordering within 优先事项
@@ -1877,15 +1911,23 @@
         }
 
         // Compute base Y from the native virtual list positions of priority rows
+        // If any non-contiguous row (e.g., from 今天/昨天) was promoted by side-question activity,
+        // lay out both priority and non-priority rows sequentially so nothing overlaps.
+        const firstNonPrioIdx = nonPriorityMetas.length > 0 ? nonPriorityMetas[0].meta.idx : Infinity;
+        const hasNonContiguousPromotion = orderedMetas.some((m) => m.idx > firstNonPrioIdx);
+        const layoutQueue = hasNonContiguousPromotion
+          ? [...orderedMetas, ...nonPriorityMetas.map((x) => x.meta)]
+          : orderedMetas;
+
         let minY = Infinity;
-        for (const m of orderedMetas) {
+        for (const m of layoutQueue) {
           const y = parseInlineTranslateY(m.el);
           if (y < minY) minY = y;
         }
         if (!Number.isFinite(minY)) minY = 0;
 
         let curY = minY;
-        for (const m of orderedMetas) {
+        for (const m of layoutQueue) {
           const h = m.el.getBoundingClientRect().height || m.el.offsetHeight || 65;
           const nextSlotY = `${Math.round(curY)}px`;
           if (m.el.style.getPropertyValue('--ag-pa-slot-y') !== nextSlotY) {
@@ -1914,8 +1956,8 @@
         document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]').forEach((row) => {
           const cid = String(row.getAttribute('data-cascade-id') || '').trim();
           if (!cid) return;
-          const running = isRunningRow(row);
-          const unread = isUnreadOrPendingRow(row, running);
+          const running = isRunningRow(row) || sqParentStateMap.get(cid) === 'running';
+          const unread = isUnreadOrPendingRow(row, isRunningRow(row)) || sqParentStateMap.get(cid) === 'unread';
           const pinned = isRowPinned(row);
           if (running || unread || pinned) {
             keepActive.add(cid);
@@ -1982,7 +2024,10 @@
     syncDateGroups();
     requestTimestamps();
 
+    onSqParentStateChange = scheduleSync;
+
     cleanupFns.push(() => {
+      if (onSqParentStateChange === scheduleSync) onSqParentStateChange = null;
       ac.abort();
       clearInterval(pollTimer);
       pollTimer = null;
@@ -4018,6 +4063,20 @@
       for (const id of curRunning) prevRunning.add(id);
       if (unreadDirty) saveUnread();
 
+      // Sync shared parent state map and trigger sidebar priority regroup if changed
+      const prevParentSig = [...sqParentStateMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => `${k}:${v}`).join('|');
+      sqParentStateMap.clear();
+      for (const [pid, cnt] of unreadByParent.entries()) {
+        if (cnt > 0) sqParentStateMap.set(pid, 'unread');
+      }
+      for (const [pid, cnt] of runningByParent.entries()) {
+        if (cnt > 0) sqParentStateMap.set(pid, 'running');
+      }
+      const nextParentSig = [...sqParentStateMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => `${k}:${v}`).join('|');
+      if (nextParentSig !== prevParentSig) {
+        try { onSqParentStateChange?.(); } catch {}
+      }
+
       // 1. Render compact pill on parent conversation rows in the left sidebar
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
       for (let i = 0; i < rows.length; i++) {
@@ -4071,11 +4130,28 @@
       const ovOpen = Boolean(document.querySelector('[data-testid="overview-panel-content"]'));
       setCornerBadge(ovBtn, curMode && !ovOpen ? curMode : '', curCnt, curTip);
 
-      // 3. Mark individual side-question tab buttons in right panel (if visible)
-      const tabBtns = document.querySelectorAll('[role="tab"], [data-ag-vtabs-tab="1"]');
+      // 3. Mark individual side-question tab items in right panel (exact match via React fiber tab.id)
+      const getTabIdFromEl = (el) => {
+        const attrId = String(el.getAttribute('data-tab-id') || el.getAttribute('data-ag-vtabs-id') || el.getAttribute('id') || '');
+        if (attrId.includes('side_question__')) return attrId;
+        try {
+          const fk = Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
+          if (fk) {
+            let f = el[fk];
+            for (let d = 0; f && d < 8; d++, f = f.return) {
+              if (typeof f.key === 'string' && f.key.includes('side_question__')) return f.key;
+              const tid = f.memoizedProps?.tab?.id || f.memoizedProps?.tabId;
+              if (typeof tid === 'string' && tid.includes('side_question__')) return tid;
+            }
+          }
+        } catch {}
+        return attrId;
+      };
+
+      const tabBtns = document.querySelectorAll('[data-testid="side-panel-tab-strip-scroller"] > .agy-aux-tab, [data-ag-vtabs-tab="1"], [role="tab"]');
       for (let i = 0; i < tabBtns.length; i++) {
         const tb = tabBtns[i];
-        const rawId = String(tb.getAttribute('data-tab-id') || tb.getAttribute('id') || tb.getAttribute('data-ag-vtabs-id') || '');
+        const rawId = getTabIdFromEl(tb);
         let matchedMode = '';
         if (rawId) {
           for (const [sqId, st] of sqStatusById.entries()) {
@@ -4085,10 +4161,22 @@
             }
           }
         }
+        const existingDot = tb.querySelector(':scope > .ag-pa-sq-tab-dot');
         if (matchedMode) {
           if (tb.getAttribute('data-ag-pa-sq-tab') !== matchedMode) tb.setAttribute('data-ag-pa-sq-tab', matchedMode);
-        } else if (tb.hasAttribute('data-ag-pa-sq-tab')) {
-          tb.removeAttribute('data-ag-pa-sq-tab');
+          let dot = existingDot;
+          if (!dot) {
+            dot = document.createElement('span');
+            dot.className = 'ag-pa-sq-tab-dot';
+            dot.setAttribute('aria-hidden', 'true');
+            tb.insertBefore(dot, tb.firstChild);
+          }
+          if (dot.getAttribute('data-mode') !== matchedMode) dot.setAttribute('data-mode', matchedMode);
+          const tabTip = matchedMode === 'running' ? '旁路提问运行中' : '旁路提问已完成未读';
+          if (dot.getAttribute('title') !== tabTip) dot.setAttribute('title', tabTip);
+        } else {
+          if (tb.hasAttribute('data-ag-pa-sq-tab')) tb.removeAttribute('data-ag-pa-sq-tab');
+          if (existingDot) existingDot.remove();
         }
       }
     };
@@ -4114,9 +4202,10 @@
       pollTimer = null;
       if (syncRaf) cancelAnimationFrame(syncRaf);
       syncRaf = 0;
-      document.querySelectorAll('.ag-pa-sq-row-badge, .ag-pa-sq-corner').forEach((el) => el.remove());
+      document.querySelectorAll('.ag-pa-sq-row-badge, .ag-pa-sq-corner, .ag-pa-sq-tab-dot').forEach((el) => el.remove());
       document.querySelectorAll('[data-ag-pa-sq-host]').forEach((el) => el.removeAttribute('data-ag-pa-sq-host'));
       document.querySelectorAll('[data-ag-pa-sq-tab]').forEach((el) => el.removeAttribute('data-ag-pa-sq-tab'));
+      sqParentStateMap.clear();
     });
   }
 
