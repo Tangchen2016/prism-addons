@@ -1157,6 +1157,75 @@
       return { childMap, parentMap };
     };
 
+    const createForkBadgeEl = (extraClass = '') => {
+      const badge = document.createElement('span');
+      badge.className = extraClass ? `ag-pa-fork-badge ${extraClass}` : 'ag-pa-fork-badge';
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('width', '11');
+      svg.setAttribute('height', '11');
+      svg.setAttribute('viewBox', '0 0 16 16');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.7');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', 'M5 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM8 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM5 6.5v1c0 1.2 1 2 3 2s3-.8 3-2v-1M8 9.5v1');
+      svg.appendChild(p);
+      const txt = document.createElement('span');
+      badge.appendChild(svg);
+      badge.appendChild(txt);
+      return badge;
+    };
+
+    const updateForkBadgeContent = (badge, childInfo) => {
+      const label = childInfo.total > 1 ? `Fork #${childInfo.index}` : 'Fork';
+      const slot = childInfo.total > 1 ? String(((childInfo.index - 1) % 5) + 1) : childInfo.familySlot;
+      if (badge.getAttribute('data-fork-slot') !== slot) badge.setAttribute('data-fork-slot', slot);
+      const txtEl = badge.querySelector(':scope > span');
+      if (txtEl && txtEl.textContent !== label) txtEl.textContent = label;
+      const tip = childInfo.total > 1
+        ? (childInfo.parentTitle ? `分叉 #${childInfo.index}/${childInfo.total} · 来自「${childInfo.parentTitle}」` : `分叉会话 #${childInfo.index}/${childInfo.total}`)
+        : (childInfo.parentTitle ? `分叉自「${childInfo.parentTitle}」` : '分叉会话');
+      if (badge.getAttribute('title') !== tip) badge.setAttribute('title', tip);
+    };
+
+    const syncTitlebarForkBadge = (forkMeta) => {
+      let curCid = '';
+      try {
+        const m = String(window.location?.pathname || '').match(/\/c\/([^/?#]+)/);
+        if (m?.[1]) curCid = decodeURIComponent(m[1]);
+      } catch {}
+      if (!curCid) {
+        const selRow = document.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
+        curCid = String(selRow?.getAttribute('data-cascade-id') || '').trim();
+      }
+      const childInfo = curCid ? forkMeta.childMap.get(curCid) : null;
+      const segs = [...document.querySelectorAll('[data-testid="breadcrumb-segment"]')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.top >= 0 && r.top < 56;
+      });
+      const titleSeg = segs.length > 0 ? segs[segs.length - 1] : null;
+      const existingAll = [...document.querySelectorAll('.ag-pa-fork-badge-titlebar')];
+
+      if (!childInfo || !titleSeg) {
+        existingAll.forEach((el) => el.remove());
+        return;
+      }
+
+      let badge = titleSeg.querySelector(':scope > .ag-pa-fork-badge-titlebar');
+      existingAll.forEach((el) => {
+        if (el !== badge) el.remove();
+      });
+      if (!badge) {
+        badge = createForkBadgeEl('ag-pa-fork-badge-titlebar');
+        titleSeg.insertBefore(badge, titleSeg.firstChild);
+      }
+      updateForkBadgeContent(badge, childInfo);
+    };
+
     const syncForkBadge = (row, col, cid, forkMeta) => {
       const titleWrap = col.firstElementChild;
       if (!titleWrap) return;
@@ -1194,36 +1263,10 @@
       }
       let badge = existing;
       if (!badge) {
-        badge = document.createElement('span');
-        badge.className = 'ag-pa-fork-badge';
-        const NS = 'http://www.w3.org/2000/svg';
-        const svg = document.createElementNS(NS, 'svg');
-        svg.setAttribute('width', '11');
-        svg.setAttribute('height', '11');
-        svg.setAttribute('viewBox', '0 0 16 16');
-        svg.setAttribute('fill', 'none');
-        svg.setAttribute('stroke', 'currentColor');
-        svg.setAttribute('stroke-width', '1.7');
-        svg.setAttribute('stroke-linecap', 'round');
-        svg.setAttribute('stroke-linejoin', 'round');
-        svg.setAttribute('aria-hidden', 'true');
-        const p = document.createElementNS(NS, 'path');
-        p.setAttribute('d', 'M5 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM8 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM5 6.5v1c0 1.2 1 2 3 2s3-.8 3-2v-1M8 9.5v1');
-        svg.appendChild(p);
-        const txt = document.createElement('span');
-        badge.appendChild(svg);
-        badge.appendChild(txt);
+        badge = createForkBadgeEl();
         titleWrap.insertBefore(badge, titleWrap.firstChild);
       }
-      const label = childInfo.total > 1 ? `Fork #${childInfo.index}` : 'Fork';
-      const slot = childInfo.total > 1 ? String(((childInfo.index - 1) % 5) + 1) : familySlot;
-      if (badge.getAttribute('data-fork-slot') !== slot) badge.setAttribute('data-fork-slot', slot);
-      const txtEl = badge.querySelector(':scope > span');
-      if (txtEl && txtEl.textContent !== label) txtEl.textContent = label;
-      const tip = childInfo.total > 1
-        ? (childInfo.parentTitle ? `分叉 #${childInfo.index}/${childInfo.total} · 来自「${childInfo.parentTitle}」` : `分叉会话 #${childInfo.index}/${childInfo.total}`)
-        : (childInfo.parentTitle ? `分叉自「${childInfo.parentTitle}」` : '分叉会话');
-      if (badge.getAttribute('title') !== tip) badge.setAttribute('title', tip);
+      updateForkBadgeContent(badge, childInfo);
     };
 
     const applyPreviews = () => {
@@ -1231,6 +1274,7 @@
       const rows = document.querySelectorAll('.agy-sidebar-row[data-cascade-id], [data-testid="conversation-row-sidebar"][data-cascade-id]');
       const forkMetaMap = buildForkMetaMap();
       sharedForkMeta = forkMetaMap;
+      syncTitlebarForkBadge(forkMetaMap);
       if (!statusView) {
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
@@ -1381,8 +1425,24 @@
 
     attachScrollerAndObserver();
     pollTimer = setInterval(() => {
-      if (!document.hidden) requestPreviews(true);
+      if (!document.hidden) {
+        applyPreviews();
+        requestPreviews(true);
+      }
     }, 3000);
+
+    window.addEventListener('popstate', scheduleSync, { passive: true, signal: ac.signal });
+    document.addEventListener(
+      'click',
+      (ev) => {
+        const t = ev.target instanceof Element ? ev.target : null;
+        if (t?.closest?.('[data-testid="conversation-row-sidebar"], [data-testid="breadcrumb-segment"], a[href^="/c/"]')) {
+          setTimeout(scheduleSync, 80);
+          setTimeout(scheduleSync, 260);
+        }
+      },
+      { passive: true, signal: ac.signal }
+    );
 
     applyPreviews();
     requestPreviews(true);
@@ -1403,6 +1463,7 @@
       document.querySelectorAll('.ag-pa-preview').forEach((el) => el.remove());
       document.querySelectorAll('.ag-pa-pinned-subtext').forEach((el) => el.remove());
       document.querySelectorAll('.ag-pa-fork-badge').forEach((el) => el.remove());
+      document.querySelectorAll('.ag-pa-fork-rail').forEach((el) => el.remove());
       document.querySelectorAll('[data-ag-pa-preview]').forEach((el) => el.removeAttribute('data-ag-pa-preview'));
       document.querySelectorAll('[data-ag-pa-forked]').forEach((el) => el.removeAttribute('data-ag-pa-forked'));
       document.querySelectorAll('[data-ag-pa-fork-role]').forEach((el) => {
@@ -2140,16 +2201,19 @@
         };
 
         const familyBuckets = new Map(); // familyId -> [{ meta, order, isChild }]
+        const familyHasParent = new Set();
         for (const m of rawOrdered) {
           const info = getForkOrderInfo(m.cid);
           if (!info) continue;
           if (!familyBuckets.has(info.familyId)) familyBuckets.set(info.familyId, []);
           familyBuckets.get(info.familyId).push({ meta: m, order: info.order, isChild: info.isChild });
+          if (!info.isChild) familyHasParent.add(info.familyId);
         }
         for (const list of familyBuckets.values()) {
           list.sort((a, b) => a.order - b.order);
         }
 
+        // Anchor each family at its parent's locked position (never pull parent to top when forked!)
         const orderedMetas = [];
         const emittedFamilies = new Set();
         const treeRoleByRow = new Map(); // row -> 'root' | 'mid' | 'last'
@@ -2159,6 +2223,8 @@
             orderedMetas.push(m);
             continue;
           }
+          // If the parent is present in this list, wait until we reach the parent to emit the whole family
+          if (info.isChild && familyHasParent.has(info.familyId)) continue;
           if (emittedFamilies.has(info.familyId)) continue;
           emittedFamilies.add(info.familyId);
           const group = familyBuckets.get(info.familyId) || [{ meta: m, order: info.order, isChild: info.isChild }];
@@ -2172,12 +2238,28 @@
           }
         }
 
-        // Update tree connector attributes on priority & non-priority rows
+        // Update tree connector attributes & dedicated rail element (avoids colliding with Prism's ::before)
+        const syncForkTreeRail = (row, treePos) => {
+          setAttrIfChanged(row, 'data-ag-pa-fork-tree', treePos || '');
+          const existingRail = row.querySelector(':scope > .ag-pa-fork-rail');
+          if (!treePos) {
+            if (existingRail) existingRail.remove();
+            return;
+          }
+          let rail = existingRail;
+          if (!rail) {
+            rail = document.createElement('span');
+            rail.className = 'ag-pa-fork-rail';
+            rail.setAttribute('aria-hidden', 'true');
+            row.appendChild(rail);
+          }
+          if (rail.getAttribute('data-pos') !== treePos) rail.setAttribute('data-pos', treePos);
+        };
         for (const m of orderedMetas) {
-          setAttrIfChanged(m.row, 'data-ag-pa-fork-tree', treeRoleByRow.get(m.row) || '');
+          syncForkTreeRail(m.row, treeRoleByRow.get(m.row) || '');
         }
         for (const np of nonPriorityMetas) {
-          setAttrIfChanged(np.meta.row, 'data-ag-pa-fork-tree', '');
+          syncForkTreeRail(np.meta.row, '');
         }
 
         if (!hasPriorityToolbar && orderedMetas.length > 0) {
