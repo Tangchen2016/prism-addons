@@ -2010,9 +2010,37 @@
         }
       }
 
+      // Pre-pass: keep fork families cohesive (never split parent & sibling forks across 优先事项 and 今天)
+      const getFamilyIdForCid = (cid) => {
+        if (!cid) return '';
+        return sharedForkMeta.childMap.get(cid)?.rootId || sharedForkMeta.parentMap.get(cid)?.rootId || '';
+      };
+      const priorityFamilyIds = new Set();
+      for (let i = 0; i < items.length; i++) {
+        const { idx } = items[i];
+        const meta = rowMetaByIdx.get(idx);
+        if (!meta || !meta.cid) continue;
+        if (
+          (mainSectionHeaderIndex >= 0 && idx < mainSectionHeaderIndex) ||
+          (firstStatusHeaderIndex >= 0 && idx < firstStatusHeaderIndex)
+        ) continue;
+        if (archivedHeaderIndex >= 0 && idx > archivedHeaderIndex) continue;
+        const inActiveSection = idleHeaderIndex >= 0 && idx < idleHeaderIndex;
+        const baseInPrio =
+          inActiveSection ||
+          meta.running ||
+          meta.unread ||
+          (lastPriorityRowIndex >= 0 && idx <= lastPriorityRowIndex) ||
+          Boolean(meta.sqPromoted);
+        if (baseInPrio) {
+          const fam = getFamilyIdForCid(meta.cid);
+          if (fam) priorityFamilyIds.add(fam);
+        }
+      }
+
       // Collect priority rows and maintain stable ordering:
       // - Existing priority conversations NEVER jump on running/unread/read transitions
-      // - Newly entering priority conversations (including side-question promoted ones) are placed at the very top
+      // - Newly entering priority conversations (including side-question & fork-family promoted ones) stay grouped cleanly
       const priorityMetas = [];
       const nonPriorityMetas = [];
       const hasPriorityToolbar = firstStatusHeaderIndex >= 0;
@@ -2038,9 +2066,15 @@
 
         const inArchived = archivedHeaderIndex >= 0 && idx > archivedHeaderIndex;
         const inActiveSection = !inArchived && idleHeaderIndex >= 0 && idx < idleHeaderIndex;
+        const famId = getFamilyIdForCid(cid);
         const inPriority =
           !inArchived &&
-          (inActiveSection || running || unread || (lastPriorityRowIndex >= 0 && idx <= lastPriorityRowIndex) || Boolean(sqPromoted));
+          (inActiveSection ||
+            running ||
+            unread ||
+            (lastPriorityRowIndex >= 0 && idx <= lastPriorityRowIndex) ||
+            Boolean(sqPromoted) ||
+            Boolean(famId && priorityFamilyIds.has(famId)));
 
         let bucket = '';
         let priorityState = '';
