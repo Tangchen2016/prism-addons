@@ -1955,6 +1955,8 @@
 
       const atTop =
         listEl.scrollTop < 40 ||
+        lastPriorityRowIndex === -1 ||
+        firstStatusHeaderIndex >= 0 ||
         (firstMainRowIndex >= 0 && items.some((it) => it.idx === firstMainRowIndex));
 
       if (atTop) {
@@ -2038,7 +2040,7 @@
         const inActiveSection = !inArchived && idleHeaderIndex >= 0 && idx < idleHeaderIndex;
         const inPriority =
           !inArchived &&
-          (inActiveSection || (lastPriorityRowIndex >= 0 && idx <= lastPriorityRowIndex) || Boolean(sqPromoted));
+          (inActiveSection || running || unread || (lastPriorityRowIndex >= 0 && idx <= lastPriorityRowIndex) || Boolean(sqPromoted));
 
         let bucket = '';
         let priorityState = '';
