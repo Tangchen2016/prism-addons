@@ -967,6 +967,35 @@ html[data-ag-cs-style] .agy-overlay-item[role="menuitemcheckbox"] .rounded-full.
   background: #10B981;
 }
 
+.ag-pa-fork-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 0 5px;
+  height: 17px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  background: color-mix(in srgb, #8B5CF6 14%, transparent);
+  color: #7C3AED;
+  border: 1px solid color-mix(in srgb, #8B5CF6 28%, transparent);
+  user-select: none;
+  pointer-events: auto;
+}
+
+.dark .ag-pa-fork-badge {
+  background: color-mix(in srgb, #A78BFA 18%, transparent);
+  color: #C4B5FD;
+  border-color: color-mix(in srgb, #A78BFA 34%, transparent);
+}
+
+.ag-pa-fork-badge svg {
+  flex-shrink: 0;
+}
+
 .ag-pa-sq-tab-dot {
   display: inline-block;
   width: 7px;

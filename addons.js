@@ -1069,6 +1069,59 @@
       if (txtEl && txtEl.textContent !== label) txtEl.textContent = label;
     };
 
+    const syncForkBadge = (row, col, cid) => {
+      const titleWrap = col.firstElementChild;
+      if (!titleWrap) return;
+      const existing = titleWrap.querySelector(':scope > .ag-pa-fork-badge');
+      const st = findReduxStore();
+      let parentId = '';
+      let parentTitle = '';
+      if (st && cid) {
+        try {
+          const sums = st.getState()?.trajectorySummaries?.summaries;
+          const sum = sums?.[cid];
+          parentId = String(sum?.forkParentConversationId || '').trim();
+          if (parentId) {
+            parentTitle = String(sums?.[parentId]?.summary || '').trim();
+          }
+        } catch {}
+      }
+      if (!parentId) {
+        if (existing) existing.remove();
+        if (row.hasAttribute('data-ag-pa-forked')) row.removeAttribute('data-ag-pa-forked');
+        return;
+      }
+      if (row.getAttribute('data-ag-pa-forked') !== 'true') {
+        row.setAttribute('data-ag-pa-forked', 'true');
+      }
+      let badge = existing;
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'ag-pa-fork-badge';
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('width', '11');
+        svg.setAttribute('height', '11');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.7');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        const p = document.createElementNS(NS, 'path');
+        p.setAttribute('d', 'M5 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM8 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM5 6.5v1c0 1.2 1 2 3 2s3-.8 3-2v-1M8 9.5v1');
+        svg.appendChild(p);
+        const txt = document.createElement('span');
+        txt.textContent = 'Fork';
+        badge.appendChild(svg);
+        badge.appendChild(txt);
+        titleWrap.insertBefore(badge, titleWrap.firstChild);
+      }
+      const tip = parentTitle ? `分叉自「${parentTitle}」` : '分叉会话';
+      if (badge.getAttribute('title') !== tip) badge.setAttribute('title', tip);
+    };
+
     const applyPreviews = () => {
       const statusView = isStatusView();
       const rows = document.querySelectorAll('.agy-sidebar-row[data-cascade-id], [data-testid="conversation-row-sidebar"][data-cascade-id]');
@@ -1078,6 +1131,9 @@
           row.querySelector('.ag-pa-preview')?.remove();
           row.querySelector('.ag-pa-pinned-subtext')?.remove();
           if (row.hasAttribute('data-ag-pa-preview')) row.removeAttribute('data-ag-pa-preview');
+          const cid = row.getAttribute('data-cascade-id') || '';
+          const col = row.querySelector(':scope > div.grow > div.flex-col');
+          if (col) syncForkBadge(row, col, cid);
         }
         return;
       }
@@ -1087,6 +1143,7 @@
         const text = cid ? (previewMap.get(cid) || '') : '';
         const col = row.querySelector(':scope > div.grow > div.flex-col');
         if (!col) continue;
+        syncForkBadge(row, col, cid);
         syncPinnedFolderBadge(row, col, cid);
         const existing = col.querySelector(':scope > .ag-pa-preview');
         if (text) {
@@ -1185,7 +1242,9 @@
       scrollerEl = null;
       document.querySelectorAll('.ag-pa-preview').forEach((el) => el.remove());
       document.querySelectorAll('.ag-pa-pinned-subtext').forEach((el) => el.remove());
+      document.querySelectorAll('.ag-pa-fork-badge').forEach((el) => el.remove());
       document.querySelectorAll('[data-ag-pa-preview]').forEach((el) => el.removeAttribute('data-ag-pa-preview'));
+      document.querySelectorAll('[data-ag-pa-forked]').forEach((el) => el.removeAttribute('data-ag-pa-forked'));
       try { delete window.__ag_pa_render_previews; } catch { window.__ag_pa_render_previews = null; }
     });
   }
