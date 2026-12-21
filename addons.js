@@ -54,9 +54,11 @@
   const cleanupFns = [];
   const sqParentStateMap = new Map(); // parentCid -> 'running' | 'unread'
   let onSqParentStateChange = null;
+  let sharedForkMeta = { childMap: new Map(), parentMap: new Map() };
   window.__ag_prism_addons_cleanup = () => {
     sqParentStateMap.clear();
     onSqParentStateChange = null;
+    sharedForkMeta = { childMap: new Map(), parentMap: new Map() };
     for (let i = cleanupFns.length - 1; i >= 0; i--) {
       try { cleanupFns[i](); } catch {}
     }
@@ -1228,6 +1230,7 @@
       const statusView = isStatusView();
       const rows = document.querySelectorAll('.agy-sidebar-row[data-cascade-id], [data-testid="conversation-row-sidebar"][data-cascade-id]');
       const forkMetaMap = buildForkMetaMap();
+      sharedForkMeta = forkMetaMap;
       if (!statusView) {
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
@@ -1406,6 +1409,7 @@
         el.removeAttribute('data-ag-pa-fork-role');
         el.removeAttribute('data-ag-pa-fork-family');
         el.removeAttribute('data-ag-pa-fork-family-slot');
+        el.removeAttribute('data-ag-pa-fork-tree');
         el.classList.remove('ag-pa-fork-linked');
       });
       try { delete window.__ag_pa_render_previews; } catch { window.__ag_pa_render_previews = null; }
@@ -2105,23 +2109,75 @@
           }
         }
 
-        const orderedMetas = [];
+        const rawOrdered = [];
         const usedCids = new Set();
         for (const cid of priorityOrder) {
           const m = currentByCid.get(cid);
           if (m) {
-            orderedMetas.push(m);
+            rawOrdered.push(m);
             usedCids.add(cid);
           }
         }
         for (const m of priorityMetas) {
           if (m.cid && !usedCids.has(m.cid)) {
-            orderedMetas.push(m);
+            rawOrdered.push(m);
             usedCids.add(m.cid);
           }
         }
         for (const m of anonymousMetas) {
-          orderedMetas.push(m);
+          rawOrdered.push(m);
+        }
+
+        // Cluster fork families contiguously and sort each family in fork order:
+        // Parent (order 0) -> Fork #1 -> Fork #2 -> ...
+        const getForkOrderInfo = (cid) => {
+          if (!cid) return null;
+          const ch = sharedForkMeta.childMap.get(cid);
+          if (ch) return { familyId: ch.rootId, order: ch.index, isChild: true };
+          const pa = sharedForkMeta.parentMap.get(cid);
+          if (pa) return { familyId: pa.rootId, order: 0, isChild: false };
+          return null;
+        };
+
+        const familyBuckets = new Map(); // familyId -> [{ meta, order, isChild }]
+        for (const m of rawOrdered) {
+          const info = getForkOrderInfo(m.cid);
+          if (!info) continue;
+          if (!familyBuckets.has(info.familyId)) familyBuckets.set(info.familyId, []);
+          familyBuckets.get(info.familyId).push({ meta: m, order: info.order, isChild: info.isChild });
+        }
+        for (const list of familyBuckets.values()) {
+          list.sort((a, b) => a.order - b.order);
+        }
+
+        const orderedMetas = [];
+        const emittedFamilies = new Set();
+        const treeRoleByRow = new Map(); // row -> 'root' | 'mid' | 'last'
+        for (const m of rawOrdered) {
+          const info = getForkOrderInfo(m.cid);
+          if (!info) {
+            orderedMetas.push(m);
+            continue;
+          }
+          if (emittedFamilies.has(info.familyId)) continue;
+          emittedFamilies.add(info.familyId);
+          const group = familyBuckets.get(info.familyId) || [{ meta: m, order: info.order, isChild: info.isChild }];
+          for (let gi = 0; gi < group.length; gi++) {
+            const gItem = group[gi];
+            orderedMetas.push(gItem.meta);
+            if (group.length >= 2) {
+              const treePos = gi === 0 && !gItem.isChild ? 'root' : gi === group.length - 1 ? 'last' : 'mid';
+              treeRoleByRow.set(gItem.meta.row, treePos);
+            }
+          }
+        }
+
+        // Update tree connector attributes on priority & non-priority rows
+        for (const m of orderedMetas) {
+          setAttrIfChanged(m.row, 'data-ag-pa-fork-tree', treeRoleByRow.get(m.row) || '');
+        }
+        for (const np of nonPriorityMetas) {
+          setAttrIfChanged(np.meta.row, 'data-ag-pa-fork-tree', '');
         }
 
         if (!hasPriorityToolbar && orderedMetas.length > 0) {
