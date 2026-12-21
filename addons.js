@@ -1069,28 +1069,124 @@
       if (txtEl && txtEl.textContent !== label) txtEl.textContent = label;
     };
 
-    const syncForkBadge = (row, col, cid) => {
+    const parseSummaryTimeMs = (ts) => {
+      if (!ts) return 0;
+      if (typeof ts === 'number') return ts > 1e11 ? ts : ts * 1000;
+      if (typeof ts === 'bigint') {
+        const n = Number(ts);
+        return n > 1e11 ? n : n * 1000;
+      }
+      if (typeof ts === 'string') {
+        const ms = Date.parse(ts);
+        return Number.isFinite(ms) ? ms : 0;
+      }
+      if (typeof ts === 'object' && ts.seconds !== undefined) {
+        const s = Number(ts.seconds);
+        const ns = Number(ts.nanos || 0);
+        return Number.isFinite(s) ? s * 1000 + Math.floor(ns / 1e6) : 0;
+      }
+      return 0;
+    };
+
+    const hashToSlot = (str, mod = 5) => {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return String((Math.abs(h) % mod) + 1);
+    };
+
+    const buildForkMetaMap = () => {
+      const childMap = new Map(); // cid -> { parentId, rootId, parentTitle, index, total, familySlot }
+      const parentMap = new Map(); // parentId -> { rootId, forkCount, familySlot }
+      const st = findReduxStore();
+      if (!st) return { childMap, parentMap };
+      try {
+        const sums = st.getState()?.trajectorySummaries?.summaries;
+        if (!sums || typeof sums !== 'object') return { childMap, parentMap };
+        const findRoot = (cid) => {
+          let cur = cid;
+          const seen = new Set([cur]);
+          for (let d = 0; d < 10; d++) {
+            const p = String(sums?.[cur]?.forkParentConversationId || '').trim();
+            if (!p || seen.has(p)) break;
+            seen.add(p);
+            cur = p;
+          }
+          return cur;
+        };
+        const byParent = new Map();
+        const countByRoot = new Map();
+        for (const [cid, sum] of Object.entries(sums)) {
+          const parentId = String(sum?.forkParentConversationId || '').trim();
+          if (!parentId) continue;
+          if (!byParent.has(parentId)) byParent.set(parentId, []);
+          byParent.get(parentId).push({
+            cid,
+            createdMs: parseSummaryTimeMs(sum?.createdTime)
+          });
+          const rootId = findRoot(cid);
+          countByRoot.set(rootId, (countByRoot.get(rootId) || 0) + 1);
+        }
+        for (const [parentId, list] of byParent.entries()) {
+          list.sort((a, b) => (a.createdMs - b.createdMs) || a.cid.localeCompare(b.cid));
+          const parentTitle = String(sums?.[parentId]?.summary || '').trim();
+          const rootId = findRoot(parentId);
+          const familySlot = hashToSlot(rootId, 5);
+          const total = list.length;
+          parentMap.set(parentId, {
+            rootId,
+            forkCount: countByRoot.get(rootId) || total,
+            familySlot
+          });
+          for (let i = 0; i < total; i++) {
+            childMap.set(list[i].cid, {
+              parentId,
+              rootId,
+              parentTitle,
+              index: i + 1,
+              total,
+              familySlot
+            });
+          }
+        }
+      } catch {}
+      return { childMap, parentMap };
+    };
+
+    const syncForkBadge = (row, col, cid, forkMeta) => {
       const titleWrap = col.firstElementChild;
       if (!titleWrap) return;
       const existing = titleWrap.querySelector(':scope > .ag-pa-fork-badge');
-      const st = findReduxStore();
-      let parentId = '';
-      let parentTitle = '';
-      if (st && cid) {
-        try {
-          const sums = st.getState()?.trajectorySummaries?.summaries;
-          const sum = sums?.[cid];
-          parentId = String(sum?.forkParentConversationId || '').trim();
-          if (parentId) {
-            parentTitle = String(sums?.[parentId]?.summary || '').trim();
-          }
-        } catch {}
+      const childInfo = cid ? forkMeta.childMap.get(cid) : null;
+      const parentInfo = cid ? forkMeta.parentMap.get(cid) : null;
+
+      if (!childInfo && !parentInfo) {
+        if (existing) existing.remove();
+        if (row.hasAttribute('data-ag-pa-forked')) row.removeAttribute('data-ag-pa-forked');
+        if (row.hasAttribute('data-ag-pa-fork-role')) row.removeAttribute('data-ag-pa-fork-role');
+        if (row.hasAttribute('data-ag-pa-fork-family')) row.removeAttribute('data-ag-pa-fork-family');
+        if (row.hasAttribute('data-ag-pa-fork-family-slot')) row.removeAttribute('data-ag-pa-fork-family-slot');
+        row.classList.remove('ag-pa-fork-linked');
+        return;
       }
-      if (!parentId) {
+
+      const role = childInfo ? 'child' : 'parent';
+      const familyId = childInfo ? childInfo.rootId : parentInfo.rootId;
+      const familySlot = childInfo ? childInfo.familySlot : parentInfo.familySlot;
+
+      if (row.getAttribute('data-ag-pa-fork-role') !== role) row.setAttribute('data-ag-pa-fork-role', role);
+      if (row.getAttribute('data-ag-pa-fork-family') !== familyId) row.setAttribute('data-ag-pa-fork-family', familyId);
+      if (row.getAttribute('data-ag-pa-fork-family-slot') !== familySlot) row.setAttribute('data-ag-pa-fork-family-slot', familySlot);
+
+      if (!childInfo) {
+        // Parent row: subtle left family rail only, no Fork pill
         if (existing) existing.remove();
         if (row.hasAttribute('data-ag-pa-forked')) row.removeAttribute('data-ag-pa-forked');
         return;
       }
+
       if (row.getAttribute('data-ag-pa-forked') !== 'true') {
         row.setAttribute('data-ag-pa-forked', 'true');
       }
@@ -1113,18 +1209,25 @@
         p.setAttribute('d', 'M5 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM8 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM5 6.5v1c0 1.2 1 2 3 2s3-.8 3-2v-1M8 9.5v1');
         svg.appendChild(p);
         const txt = document.createElement('span');
-        txt.textContent = 'Fork';
         badge.appendChild(svg);
         badge.appendChild(txt);
         titleWrap.insertBefore(badge, titleWrap.firstChild);
       }
-      const tip = parentTitle ? `分叉自「${parentTitle}」` : '分叉会话';
+      const label = childInfo.total > 1 ? `Fork #${childInfo.index}` : 'Fork';
+      const slot = childInfo.total > 1 ? String(((childInfo.index - 1) % 5) + 1) : familySlot;
+      if (badge.getAttribute('data-fork-slot') !== slot) badge.setAttribute('data-fork-slot', slot);
+      const txtEl = badge.querySelector(':scope > span');
+      if (txtEl && txtEl.textContent !== label) txtEl.textContent = label;
+      const tip = childInfo.total > 1
+        ? (childInfo.parentTitle ? `分叉 #${childInfo.index}/${childInfo.total} · 来自「${childInfo.parentTitle}」` : `分叉会话 #${childInfo.index}/${childInfo.total}`)
+        : (childInfo.parentTitle ? `分叉自「${childInfo.parentTitle}」` : '分叉会话');
       if (badge.getAttribute('title') !== tip) badge.setAttribute('title', tip);
     };
 
     const applyPreviews = () => {
       const statusView = isStatusView();
       const rows = document.querySelectorAll('.agy-sidebar-row[data-cascade-id], [data-testid="conversation-row-sidebar"][data-cascade-id]');
+      const forkMetaMap = buildForkMetaMap();
       if (!statusView) {
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
@@ -1133,7 +1236,7 @@
           if (row.hasAttribute('data-ag-pa-preview')) row.removeAttribute('data-ag-pa-preview');
           const cid = row.getAttribute('data-cascade-id') || '';
           const col = row.querySelector(':scope > div.grow > div.flex-col');
-          if (col) syncForkBadge(row, col, cid);
+          if (col) syncForkBadge(row, col, cid, forkMetaMap);
         }
         return;
       }
@@ -1143,7 +1246,7 @@
         const text = cid ? (previewMap.get(cid) || '') : '';
         const col = row.querySelector(':scope > div.grow > div.flex-col');
         if (!col) continue;
-        syncForkBadge(row, col, cid);
+        syncForkBadge(row, col, cid, forkMetaMap);
         syncPinnedFolderBadge(row, col, cid);
         const existing = col.querySelector(':scope > .ag-pa-preview');
         if (text) {
@@ -1213,11 +1316,65 @@
       if (syncRaf) return;
       syncRaf = requestAnimationFrame(() => {
         syncRaf = 0;
-        attachScrollerAndObserver();
+        let hoveredForkFamily = '';
+    const setHoveredForkFamily = (nextFam) => {
+      const fam = String(nextFam || '');
+      if (fam === hoveredForkFamily) return;
+      hoveredForkFamily = fam;
+      document.querySelectorAll('.ag-pa-fork-linked').forEach((el) => el.classList.remove('ag-pa-fork-linked'));
+      if (!fam) return;
+      document.querySelectorAll(`[data-ag-pa-fork-family="${CSS.escape(fam)}"]`).forEach((el) => {
+        el.classList.add('ag-pa-fork-linked');
+      });
+    };
+
+    document.addEventListener(
+      'pointerover',
+      (ev) => {
+        const t = ev.target instanceof Element ? ev.target : null;
+        const row = t?.closest?.('[data-ag-pa-fork-family]');
+        setHoveredForkFamily(row ? row.getAttribute('data-ag-pa-fork-family') : '');
+      },
+      { passive: true, signal: ac.signal }
+    );
+    document.addEventListener(
+      'pointerleave',
+      () => setHoveredForkFamily(''),
+      { passive: true, signal: ac.signal }
+    );
+
+    attachScrollerAndObserver();
         applyPreviews();
         requestPreviews(false);
       });
     }
+
+    let hoveredForkFamily = '';
+    const setHoveredForkFamily = (nextFam) => {
+      const fam = String(nextFam || '');
+      if (fam === hoveredForkFamily) return;
+      hoveredForkFamily = fam;
+      document.querySelectorAll('.ag-pa-fork-linked').forEach((el) => el.classList.remove('ag-pa-fork-linked'));
+      if (!fam) return;
+      document.querySelectorAll(`[data-ag-pa-fork-family="${CSS.escape(fam)}"]`).forEach((el) => {
+        el.classList.add('ag-pa-fork-linked');
+      });
+    };
+
+    document.addEventListener(
+      'pointerover',
+      (ev) => {
+        const t = ev.target instanceof Element ? ev.target : null;
+        const row = t?.closest?.('[data-ag-pa-fork-family]');
+        setHoveredForkFamily(row ? row.getAttribute('data-ag-pa-fork-family') : '');
+      },
+      { passive: true, signal: ac.signal }
+    );
+    document.addEventListener(
+      'pointerleave',
+      () => setHoveredForkFamily(''),
+      { passive: true, signal: ac.signal }
+    );
 
     attachScrollerAndObserver();
     pollTimer = setInterval(() => {
@@ -1245,6 +1402,12 @@
       document.querySelectorAll('.ag-pa-fork-badge').forEach((el) => el.remove());
       document.querySelectorAll('[data-ag-pa-preview]').forEach((el) => el.removeAttribute('data-ag-pa-preview'));
       document.querySelectorAll('[data-ag-pa-forked]').forEach((el) => el.removeAttribute('data-ag-pa-forked'));
+      document.querySelectorAll('[data-ag-pa-fork-role]').forEach((el) => {
+        el.removeAttribute('data-ag-pa-fork-role');
+        el.removeAttribute('data-ag-pa-fork-family');
+        el.removeAttribute('data-ag-pa-fork-family-slot');
+        el.classList.remove('ag-pa-fork-linked');
+      });
       try { delete window.__ag_pa_render_previews; } catch { window.__ag_pa_render_previews = null; }
     });
   }
