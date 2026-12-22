@@ -2150,10 +2150,101 @@
         }
       }
 
-      // Assign calendar day headers across non-priority rows (handles promoted rows cleanly)
+      // Shared helpers for fork-family clustering & tree connector rails (used in both 优先事项 and 今天/昨天)
+      const getForkOrderInfo = (cid) => {
+        if (!cid) return null;
+        const ch = sharedForkMeta.childMap.get(cid);
+        if (ch) return { familyId: ch.rootId, order: ch.index, isChild: true };
+        const pa = sharedForkMeta.parentMap.get(cid);
+        if (pa) return { familyId: pa.rootId, order: 0, isChild: false };
+        return null;
+      };
+
+      const clusterForkFamilies = (list, getMeta) => {
+        const familyBuckets = new Map();
+        const familyHasParent = new Set();
+        for (const item of list) {
+          const m = getMeta(item);
+          const info = getForkOrderInfo(m?.cid);
+          if (!info) continue;
+          if (!familyBuckets.has(info.familyId)) familyBuckets.set(info.familyId, []);
+          familyBuckets.get(info.familyId).push({ item, meta: m, order: info.order, isChild: info.isChild });
+          if (!info.isChild) familyHasParent.add(info.familyId);
+        }
+        for (const arr of familyBuckets.values()) {
+          arr.sort((a, b) => a.order - b.order);
+        }
+        const ordered = [];
+        const emitted = new Set();
+        const treeRoleByRow = new Map();
+        for (const item of list) {
+          const m = getMeta(item);
+          const info = getForkOrderInfo(m?.cid);
+          if (!info) {
+            ordered.push(item);
+            continue;
+          }
+          if (info.isChild && familyHasParent.has(info.familyId)) continue;
+          if (emitted.has(info.familyId)) continue;
+          emitted.add(info.familyId);
+          const group = familyBuckets.get(info.familyId) || [{ item, meta: m, order: info.order, isChild: info.isChild }];
+          for (let gi = 0; gi < group.length; gi++) {
+            const gItem = group[gi];
+            ordered.push(gItem.item);
+            if (group.length >= 2) {
+              const treePos = gi === 0 && !gItem.isChild ? 'root' : gi === group.length - 1 ? 'last' : 'mid';
+              treeRoleByRow.set(gItem.meta.row, treePos);
+            }
+          }
+        }
+        return { ordered, treeRoleByRow };
+      };
+
+      const syncForkTreeRail = (row, treePos) => {
+        setAttrIfChanged(row, 'data-ag-pa-fork-tree', treePos || '');
+        const existingRail = row.querySelector(':scope > .ag-pa-fork-rail');
+        if (!treePos) {
+          if (existingRail) existingRail.remove();
+          return;
+        }
+        let rail = existingRail;
+        if (!rail) {
+          rail = document.createElement('span');
+          rail.className = 'ag-pa-fork-rail';
+          rail.setAttribute('aria-hidden', 'true');
+          row.appendChild(rail);
+        }
+        if (rail.getAttribute('data-pos') !== treePos) rail.setAttribute('data-pos', treePos);
+      };
+
+      // Cluster fork families within each calendar day bucket (今天 / 昨天 / ...)
+      const orderedNonPriorityMetas = [];
+      const nonPrioTreeRoleByRow = new Map();
+      let npIdx = 0;
+      while (npIdx < nonPriorityMetas.length) {
+        const curBucket = nonPriorityMetas[npIdx].bucket;
+        const slice = [];
+        while (npIdx < nonPriorityMetas.length && nonPriorityMetas[npIdx].bucket === curBucket) {
+          slice.push(nonPriorityMetas[npIdx++]);
+        }
+        const { ordered, treeRoleByRow } = clusterForkFamilies(slice, (x) => x.meta);
+        for (const x of ordered) orderedNonPriorityMetas.push(x);
+        for (const [r, pos] of treeRoleByRow.entries()) nonPrioTreeRoleByRow.set(r, pos);
+      }
+
+      let nonPrioReordered = false;
+      for (let i = 0; i < orderedNonPriorityMetas.length; i++) {
+        if (orderedNonPriorityMetas[i].meta !== nonPriorityMetas[i]?.meta) {
+          nonPrioReordered = true;
+          break;
+        }
+      }
+
+      // Assign calendar day headers across clustered non-priority rows
       let prevNonPrioBucket = priorityMetas.length > 0 ? '优先事项' : '';
-      for (let i = 0; i < nonPriorityMetas.length; i++) {
-        const { host, bucket } = nonPriorityMetas[i];
+      for (let i = 0; i < orderedNonPriorityMetas.length; i++) {
+        const { meta, host, bucket } = orderedNonPriorityMetas[i];
+        syncForkTreeRail(meta.row, nonPrioTreeRoleByRow.get(meta.row) || '');
         if (!bucket) {
           setAttrIfChanged(host, 'data-ag-pa-date-group', '');
           setAttrIfChanged(host, 'data-ag-pa-date-first', '');
@@ -2171,7 +2262,8 @@
         prevNonPrioBucket = bucket;
       }
 
-      // Apply stable Codex slot ordering within 优先事项
+      // Apply stable slot ordering within 优先事项 (and reordered date-group fork clusters)
+      const orderedMetas = [];
       if (priorityMetas.length > 0) {
         const currentByCid = new Map();
         const anonymousMetas = [];
@@ -2225,77 +2317,10 @@
           rawOrdered.push(m);
         }
 
-        // Cluster fork families contiguously and sort each family in fork order:
-        // Parent (order 0) -> Fork #1 -> Fork #2 -> ...
-        const getForkOrderInfo = (cid) => {
-          if (!cid) return null;
-          const ch = sharedForkMeta.childMap.get(cid);
-          if (ch) return { familyId: ch.rootId, order: ch.index, isChild: true };
-          const pa = sharedForkMeta.parentMap.get(cid);
-          if (pa) return { familyId: pa.rootId, order: 0, isChild: false };
-          return null;
-        };
-
-        const familyBuckets = new Map(); // familyId -> [{ meta, order, isChild }]
-        const familyHasParent = new Set();
-        for (const m of rawOrdered) {
-          const info = getForkOrderInfo(m.cid);
-          if (!info) continue;
-          if (!familyBuckets.has(info.familyId)) familyBuckets.set(info.familyId, []);
-          familyBuckets.get(info.familyId).push({ meta: m, order: info.order, isChild: info.isChild });
-          if (!info.isChild) familyHasParent.add(info.familyId);
-        }
-        for (const list of familyBuckets.values()) {
-          list.sort((a, b) => a.order - b.order);
-        }
-
-        // Anchor each family at its parent's locked position (never pull parent to top when forked!)
-        const orderedMetas = [];
-        const emittedFamilies = new Set();
-        const treeRoleByRow = new Map(); // row -> 'root' | 'mid' | 'last'
-        for (const m of rawOrdered) {
-          const info = getForkOrderInfo(m.cid);
-          if (!info) {
-            orderedMetas.push(m);
-            continue;
-          }
-          // If the parent is present in this list, wait until we reach the parent to emit the whole family
-          if (info.isChild && familyHasParent.has(info.familyId)) continue;
-          if (emittedFamilies.has(info.familyId)) continue;
-          emittedFamilies.add(info.familyId);
-          const group = familyBuckets.get(info.familyId) || [{ meta: m, order: info.order, isChild: info.isChild }];
-          for (let gi = 0; gi < group.length; gi++) {
-            const gItem = group[gi];
-            orderedMetas.push(gItem.meta);
-            if (group.length >= 2) {
-              const treePos = gi === 0 && !gItem.isChild ? 'root' : gi === group.length - 1 ? 'last' : 'mid';
-              treeRoleByRow.set(gItem.meta.row, treePos);
-            }
-          }
-        }
-
-        // Update tree connector attributes & dedicated rail element (avoids colliding with Prism's ::before)
-        const syncForkTreeRail = (row, treePos) => {
-          setAttrIfChanged(row, 'data-ag-pa-fork-tree', treePos || '');
-          const existingRail = row.querySelector(':scope > .ag-pa-fork-rail');
-          if (!treePos) {
-            if (existingRail) existingRail.remove();
-            return;
-          }
-          let rail = existingRail;
-          if (!rail) {
-            rail = document.createElement('span');
-            rail.className = 'ag-pa-fork-rail';
-            rail.setAttribute('aria-hidden', 'true');
-            row.appendChild(rail);
-          }
-          if (rail.getAttribute('data-pos') !== treePos) rail.setAttribute('data-pos', treePos);
-        };
-        for (const m of orderedMetas) {
+        const { ordered: prioClustered, treeRoleByRow } = clusterForkFamilies(rawOrdered, (m) => m);
+        for (const m of prioClustered) {
+          orderedMetas.push(m);
           syncForkTreeRail(m.row, treeRoleByRow.get(m.row) || '');
-        }
-        for (const np of nonPriorityMetas) {
-          syncForkTreeRail(np.meta.row, '');
         }
 
         if (!hasPriorityToolbar && orderedMetas.length > 0) {
@@ -2305,15 +2330,15 @@
             setAttrIfChanged(topHost, 'data-ag-pa-date-first', 'true');
           }
         }
+      }
 
-        // Compute base Y from the native virtual list positions of priority rows
-        // If any non-contiguous row (e.g., from 今天/昨天) was promoted by side-question activity,
-        // lay out both priority and non-priority rows sequentially so nothing overlaps.
-        const firstNonPrioIdx = nonPriorityMetas.length > 0 ? nonPriorityMetas[0].meta.idx : Infinity;
+      if (orderedMetas.length > 0 || nonPrioReordered) {
+        const firstNonPrioIdx = orderedNonPriorityMetas.length > 0 ? orderedNonPriorityMetas[0].meta.idx : Infinity;
         const hasNonContiguousPromotion = orderedMetas.some((m) => m.idx > firstNonPrioIdx);
-        const layoutQueue = hasNonContiguousPromotion
-          ? [...orderedMetas, ...nonPriorityMetas.map((x) => x.meta)]
-          : orderedMetas;
+        const layoutQueue =
+          hasNonContiguousPromotion || nonPrioReordered
+            ? [...orderedMetas, ...orderedNonPriorityMetas.map((x) => x.meta)]
+            : orderedMetas;
 
         let minY = Infinity;
         for (const m of layoutQueue) {
