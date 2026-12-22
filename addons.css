@@ -1161,6 +1161,37 @@ html[data-ag-cs-style] .agy-overlay-item[role="menuitemcheckbox"] .rounded-full.
   border-bottom-color: var(--ag-pa-fork-accent, #8B5CF6);
 }
 
+/* Priority drag-to-reorder indicator */
+body.ag-pa-priority-dragging {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+[data-testid="conversation-row-sidebar"].ag-pa-dragging {
+  opacity: 0.45 !important;
+}
+
+.ag-pa-drop-line {
+  position: fixed;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--primary, #3B82F6);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary, #3B82F6) 28%, transparent);
+  pointer-events: none;
+  z-index: 9995;
+}
+
+.ag-pa-drop-line::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--primary, #3B82F6);
+}
+
 .ag-pa-sq-tab-dot {
   display: inline-block;
   width: 7px;

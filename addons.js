@@ -1447,10 +1447,7 @@
     applyPreviews();
     requestPreviews(true);
 
-    onSqParentStateChange = scheduleSync;
-
     cleanupFns.push(() => {
-      if (onSqParentStateChange === scheduleSync) onSqParentStateChange = null;
       ac.abort();
       clearInterval(pollTimer);
       pollTimer = null;
@@ -2423,9 +2420,167 @@
       }, 120);
     };
 
+    let suppressNextClickUntil = 0;
+    let dragState = null; // { cid, familyId, row, startX, startY, active, targetIndex, slots, lineEl }
+
+    const clearPriorityDrag = () => {
+      if (!dragState) return;
+      try { dragState.row?.classList?.remove('ag-pa-dragging'); } catch {}
+      try { dragState.lineEl?.remove(); } catch {}
+      document.body?.classList?.remove('ag-pa-priority-dragging');
+      dragState = null;
+    };
+
+    const getPriorityVisualSlots = () => {
+      const listEl = document.querySelector('[data-testid="conversation-list-sidebar"]');
+      if (!listEl) return [];
+      const rows = [...listEl.querySelectorAll('[data-testid="conversation-row-sidebar"][data-ag-pa-priority-state]')].filter(
+        (r) => Boolean(r.getAttribute('data-ag-pa-priority-state'))
+      );
+      const items = rows
+        .map((r) => {
+          const rc = r.getBoundingClientRect();
+          const cid = String(r.getAttribute('data-cascade-id') || '').trim();
+          const fam = String(r.getAttribute('data-ag-pa-fork-family') || '').trim();
+          return { row: r, cid, fam, top: rc.top, bottom: rc.bottom, mid: (rc.top + rc.bottom) / 2, left: rc.left, width: rc.width };
+        })
+        .filter((x) => x.cid && x.bottom > x.top)
+        .sort((a, b) => a.top - b.top);
+
+      // Collapse contiguous fork-family members into atomic visual blocks so drops never split a family
+      const blocks = [];
+      for (const it of items) {
+        const prev = blocks[blocks.length - 1];
+        if (it.fam && prev && prev.fam === it.fam) {
+          prev.cids.push(it.cid);
+          prev.bottom = Math.max(prev.bottom, it.bottom);
+          prev.mid = (prev.top + prev.bottom) / 2;
+        } else {
+          blocks.push({
+            key: it.fam || it.cid,
+            fam: it.fam,
+            cids: [it.cid],
+            top: it.top,
+            bottom: it.bottom,
+            mid: it.mid,
+            left: it.left,
+            width: it.width
+          });
+        }
+      }
+      return blocks;
+    };
+
+    const updatePriorityDropIndicator = (clientY) => {
+      if (!dragState || !dragState.slots.length) return;
+      const slots = dragState.slots;
+      let targetIdx = slots.length;
+      for (let i = 0; i < slots.length; i++) {
+        if (clientY < slots[i].mid) {
+          targetIdx = i;
+          break;
+        }
+      }
+      dragState.targetIndex = targetIdx;
+      const lineY = targetIdx === 0 ? slots[0].top - 2 : targetIdx >= slots.length ? slots[slots.length - 1].bottom + 2 : (slots[targetIdx - 1].bottom + slots[targetIdx].top) / 2;
+      const refSlot = slots[Math.min(targetIdx, slots.length - 1)];
+      if (!dragState.lineEl) {
+        const line = document.createElement('div');
+        line.className = 'ag-pa-drop-line';
+        document.body.appendChild(line);
+        dragState.lineEl = line;
+      }
+      dragState.lineEl.style.top = `${Math.round(lineY)}px`;
+      dragState.lineEl.style.left = `${Math.round(refSlot.left + 8)}px`;
+      dragState.lineEl.style.width = `${Math.max(40, Math.round(refSlot.width - 16))}px`;
+    };
+
+    const commitPriorityDrop = () => {
+      if (!dragState || !dragState.active) return;
+      const { slots, key, targetIndex } = dragState;
+      const fromIdx = slots.findIndex((b) => b.key === key);
+      if (fromIdx < 0 || targetIndex < 0) return;
+      let insertIdx = targetIndex;
+      if (insertIdx === fromIdx || insertIdx === fromIdx + 1) return;
+      const nextBlocks = [...slots];
+      const [moved] = nextBlocks.splice(fromIdx, 1);
+      if (insertIdx > fromIdx) insertIdx -= 1;
+      nextBlocks.splice(insertIdx, 0, moved);
+
+      const visibleOrder = nextBlocks.flatMap((b) => b.cids);
+      const visibleSet = new Set(visibleOrder);
+      const tail = priorityOrder.filter((cid) => !visibleSet.has(cid));
+      priorityOrder = [...visibleOrder, ...tail].slice(0, 60);
+      savePriorityOrder();
+      scheduleSync();
+    };
+
+    document.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
+        const t = ev.target instanceof Element ? ev.target : null;
+        if (!t || t.closest('button, [role="button"], .agy-row-actions, [data-testid="ag-pa-regroup-priority-button"]')) return;
+        const row = t.closest('[data-testid="conversation-row-sidebar"][data-ag-pa-priority-state]');
+        if (!row || !row.getAttribute('data-ag-pa-priority-state')) return;
+        const cid = String(row.getAttribute('data-cascade-id') || '').trim();
+        if (!cid) return;
+        // Stop native virtualizer drag handler (whose dashed drop line uses un-reordered Y offsets)
+        ev.stopPropagation();
+        const fam = String(row.getAttribute('data-ag-pa-fork-family') || '').trim();
+        dragState = {
+          cid,
+          key: fam || cid,
+          row,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          active: false,
+          targetIndex: -1,
+          slots: [],
+          lineEl: null
+        };
+      },
+      { capture: true, signal: ac.signal }
+    );
+
+    document.addEventListener(
+      'pointermove',
+      (ev) => {
+        if (!dragState) return;
+        const dx = Math.abs(ev.clientX - dragState.startX);
+        const dy = Math.abs(ev.clientY - dragState.startY);
+        if (!dragState.active) {
+          if (dy < 6 && dx < 6) return;
+          dragState.active = true;
+          dragState.slots = getPriorityVisualSlots();
+          dragState.row.classList.add('ag-pa-dragging');
+          document.body?.classList?.add('ag-pa-priority-dragging');
+        }
+        updatePriorityDropIndicator(ev.clientY);
+      },
+      { passive: true, signal: ac.signal }
+    );
+
+    const onPriorityPointerEnd = () => {
+      if (!dragState) return;
+      if (dragState.active) {
+        suppressNextClickUntil = Date.now() + 250;
+        commitPriorityDrop();
+      }
+      clearPriorityDrag();
+    };
+    window.addEventListener('pointerup', onPriorityPointerEnd, { passive: true, signal: ac.signal });
+    window.addEventListener('pointercancel', clearPriorityDrag, { passive: true, signal: ac.signal });
+
     document.addEventListener(
       'click',
       (ev) => {
+        if (suppressNextClickUntil && Date.now() < suppressNextClickUntil) {
+          suppressNextClickUntil = 0;
+          ev.preventDefault();
+          ev.stopPropagation();
+          return;
+        }
         const t = ev.target instanceof Element ? ev.target : null;
         if (
           t &&
@@ -2474,6 +2629,7 @@
     onSqParentStateChange = scheduleSync;
 
     cleanupFns.push(() => {
+      clearPriorityDrag();
       if (onSqParentStateChange === scheduleSync) onSqParentStateChange = null;
       ac.abort();
       clearInterval(pollTimer);
