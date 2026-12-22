@@ -2160,16 +2160,16 @@
         return null;
       };
 
-      const clusterForkFamilies = (list, getMeta) => {
+      const clusterForkFamilies = (list, getMeta, isNativeParent = () => true) => {
         const familyBuckets = new Map();
-        const familyHasParent = new Set();
+        const familyHasNativeParent = new Set();
         for (const item of list) {
           const m = getMeta(item);
           const info = getForkOrderInfo(m?.cid);
           if (!info) continue;
           if (!familyBuckets.has(info.familyId)) familyBuckets.set(info.familyId, []);
           familyBuckets.get(info.familyId).push({ item, meta: m, order: info.order, isChild: info.isChild });
-          if (!info.isChild) familyHasParent.add(info.familyId);
+          if (!info.isChild && isNativeParent(item)) familyHasNativeParent.add(info.familyId);
         }
         for (const arr of familyBuckets.values()) {
           arr.sort((a, b) => a.order - b.order);
@@ -2184,7 +2184,7 @@
             ordered.push(item);
             continue;
           }
-          if (info.isChild && familyHasParent.has(info.familyId)) continue;
+          if (info.isChild && familyHasNativeParent.has(info.familyId)) continue;
           if (emitted.has(info.familyId)) continue;
           emitted.add(info.familyId);
           const group = familyBuckets.get(info.familyId) || [{ item, meta: m, order: info.order, isChild: info.isChild }];
@@ -2217,17 +2217,43 @@
         if (rail.getAttribute('data-pos') !== treePos) rail.setAttribute('data-pos', treePos);
       };
 
-      // Cluster fork families within each calendar day bucket (今天 / 昨天 / ...)
+      // Cluster fork families across calendar day buckets (今天 / 昨天 / ...):
+      // If a family spans multiple days, pull its members into the newest (topmost) day bucket
+      // so Parent -> Fork #1 -> Fork #2 always stay contiguous with a complete tree rail.
+      const familyTopBucket = new Map();
+      const bucketOrder = [];
+      const bucketSlices = new Map();
+      for (let i = 0; i < nonPriorityMetas.length; i++) {
+        const item = nonPriorityMetas[i];
+        const info = getForkOrderInfo(item.meta?.cid);
+        if (info && !familyTopBucket.has(info.familyId) && item.bucket) {
+          familyTopBucket.set(info.familyId, item.bucket);
+        }
+      }
+      for (let i = 0; i < nonPriorityMetas.length; i++) {
+        const item = nonPriorityMetas[i];
+        const info = getForkOrderInfo(item.meta?.cid);
+        const effBucket = (info && familyTopBucket.get(info.familyId)) || item.bucket || '';
+        if (!bucketSlices.has(effBucket)) {
+          bucketSlices.set(effBucket, []);
+          bucketOrder.push(effBucket);
+        }
+        bucketSlices.get(effBucket).push({
+          ...item,
+          origBucket: item.bucket,
+          bucket: effBucket
+        });
+      }
+
       const orderedNonPriorityMetas = [];
       const nonPrioTreeRoleByRow = new Map();
-      let npIdx = 0;
-      while (npIdx < nonPriorityMetas.length) {
-        const curBucket = nonPriorityMetas[npIdx].bucket;
-        const slice = [];
-        while (npIdx < nonPriorityMetas.length && nonPriorityMetas[npIdx].bucket === curBucket) {
-          slice.push(nonPriorityMetas[npIdx++]);
-        }
-        const { ordered, treeRoleByRow } = clusterForkFamilies(slice, (x) => x.meta);
+      for (const bKey of bucketOrder) {
+        const slice = bucketSlices.get(bKey) || [];
+        const { ordered, treeRoleByRow } = clusterForkFamilies(
+          slice,
+          (x) => x.meta,
+          (x) => x.origBucket === x.bucket
+        );
         for (const x of ordered) orderedNonPriorityMetas.push(x);
         for (const [r, pos] of treeRoleByRow.entries()) nonPrioTreeRoleByRow.set(r, pos);
       }
