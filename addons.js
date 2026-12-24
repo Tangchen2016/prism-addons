@@ -1287,6 +1287,7 @@
         }
         return;
       }
+      let previewChanged = false;
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         const cid = row.getAttribute('data-cascade-id') || '';
@@ -1303,14 +1304,27 @@
             el.className = 'ag-pa-preview';
             col.appendChild(el);
           }
-          if (el.textContent !== text) el.textContent = text;
+          if (el.textContent !== text) {
+            el.textContent = text;
+            previewChanged = true;
+          }
           if (row.getAttribute('data-ag-pa-preview') !== 'true') {
             row.setAttribute('data-ag-pa-preview', 'true');
+            previewChanged = true;
           }
         } else {
-          if (existing) existing.remove();
-          if (row.hasAttribute('data-ag-pa-preview')) row.removeAttribute('data-ag-pa-preview');
+          if (existing) {
+            existing.remove();
+            previewChanged = true;
+          }
+          if (row.hasAttribute('data-ag-pa-preview')) {
+            row.removeAttribute('data-ag-pa-preview');
+            previewChanged = true;
+          }
         }
+      }
+      if (previewChanged) {
+        try { onSqParentStateChange?.(); } catch {}
       }
     };
 
@@ -1769,6 +1783,12 @@
     };
 
     const syncDateGroups = () => {
+      // Yield Obsidian Prism's convReorder if active so two virtual-canvas translateY managers never fight
+      if (window.__agPrismConvReorder && !window.__agPrismConvReorder.__agPaYielded) {
+        window.__agPrismConvReorder.__agPaYielded = true;
+        try { window.__agPrismConvReorder.destroy?.(); } catch {}
+      }
+
       const listEl = document.querySelector('[data-testid="conversation-list-sidebar"]');
       ensureObserverTarget(listEl);
       attachScroller(listEl);
@@ -2372,7 +2392,9 @@
 
         let curY = minY;
         for (const m of layoutQueue) {
-          const h = m.el.getBoundingClientRect().height || m.el.offsetHeight || 65;
+          const elH = Math.ceil(m.el.getBoundingClientRect().height || m.el.offsetHeight || 0);
+          const rowH = Math.ceil((m.row?.getBoundingClientRect?.().height || 0) + 5);
+          const h = Math.max(elH, rowH, 48);
           const nextSlotY = `${Math.round(curY)}px`;
           if (m.el.style.getPropertyValue('--ag-pa-slot-y') !== nextSlotY) {
             m.el.style.setProperty('--ag-pa-slot-y', nextSlotY);
