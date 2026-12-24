@@ -51,11 +51,16 @@
     styleEl.textContent = cfg.cssText;
   }
 
+  const myGen = (window.__ag_prism_addons_gen = (window.__ag_prism_addons_gen || 0) + 1);
+  let disposed = false;
+  const isAlive = () => !disposed && window.__ag_prism_addons_gen === myGen;
+
   const cleanupFns = [];
   const sqParentStateMap = new Map(); // parentCid -> 'running' | 'unread'
   let onSqParentStateChange = null;
   let sharedForkMeta = { childMap: new Map(), parentMap: new Map() };
   window.__ag_prism_addons_cleanup = () => {
+    disposed = true;
     sqParentStateMap.clear();
     onSqParentStateChange = null;
     sharedForkMeta = { childMap: new Map(), parentMap: new Map() };
@@ -1359,6 +1364,7 @@
     };
 
     const attachScrollerAndObserver = () => {
+      if (!isAlive() || ac.signal.aborted) return;
       const listEl = document.querySelector('[data-testid="conversation-list-sidebar"]');
       if (listEl && scrollerEl !== listEl) {
         scrollerEl = listEl;
@@ -1373,38 +1379,15 @@
       }
     };
 
+    const clickTimers = new Set();
+
     function scheduleSync() {
+      if (!isAlive() || ac.signal.aborted) return;
       if (syncRaf) return;
       syncRaf = requestAnimationFrame(() => {
         syncRaf = 0;
-        let hoveredForkFamily = '';
-    const setHoveredForkFamily = (nextFam) => {
-      const fam = String(nextFam || '');
-      if (fam === hoveredForkFamily) return;
-      hoveredForkFamily = fam;
-      document.querySelectorAll('.ag-pa-fork-linked').forEach((el) => el.classList.remove('ag-pa-fork-linked'));
-      if (!fam) return;
-      document.querySelectorAll(`[data-ag-pa-fork-family="${CSS.escape(fam)}"]`).forEach((el) => {
-        el.classList.add('ag-pa-fork-linked');
-      });
-    };
-
-    document.addEventListener(
-      'pointerover',
-      (ev) => {
-        const t = ev.target instanceof Element ? ev.target : null;
-        const row = t?.closest?.('[data-ag-pa-fork-family]');
-        setHoveredForkFamily(row ? row.getAttribute('data-ag-pa-fork-family') : '');
-      },
-      { passive: true, signal: ac.signal }
-    );
-    document.addEventListener(
-      'pointerleave',
-      () => setHoveredForkFamily(''),
-      { passive: true, signal: ac.signal }
-    );
-
-    attachScrollerAndObserver();
+        if (!isAlive() || ac.signal.aborted) return;
+        attachScrollerAndObserver();
         applyPreviews();
         requestPreviews(false);
       });
@@ -1451,8 +1434,13 @@
       (ev) => {
         const t = ev.target instanceof Element ? ev.target : null;
         if (t?.closest?.('[data-testid="conversation-row-sidebar"], [data-testid="breadcrumb-segment"], a[href^="/c/"]')) {
-          setTimeout(scheduleSync, 80);
-          setTimeout(scheduleSync, 260);
+          for (const delay of [80, 260]) {
+            const tid = setTimeout(() => {
+              clickTimers.delete(tid);
+              if (isAlive() && !ac.signal.aborted) scheduleSync();
+            }, delay);
+            clickTimers.add(tid);
+          }
         }
       },
       { passive: true, signal: ac.signal }
@@ -1465,6 +1453,8 @@
       ac.abort();
       clearInterval(pollTimer);
       pollTimer = null;
+      for (const tid of clickTimers) clearTimeout(tid);
+      clickTimers.clear();
       if (syncRaf) cancelAnimationFrame(syncRaf);
       syncRaf = 0;
       try { obs?.disconnect(); } catch {}
@@ -1774,6 +1764,7 @@
     };
 
     const ensureObserverTarget = (listEl) => {
+      if (!isAlive() || ac.signal.aborted) return;
       const nextTarget = listEl || document.body;
       if (!nextTarget || nextTarget === observedTarget) return;
       try { obs?.disconnect(); } catch {}
@@ -1788,6 +1779,7 @@
     };
 
     const syncDateGroups = () => {
+      if (!isAlive() || ac.signal.aborted) return;
       // Yield Obsidian Prism's convReorder if active so two virtual-canvas translateY managers never fight
       if (window.__agPrismConvReorder && !window.__agPrismConvReorder.__agPaYielded) {
         window.__agPrismConvReorder.__agPaYielded = true;
@@ -2120,7 +2112,7 @@
 
         if (!inPriority) {
           if (!inArchived) nonPriorityMetas.push({ meta, host, bucket });
-          clearSlotTransform(el);
+          else clearSlotTransform(el);
         }
 
         if (!bucket) {
@@ -2380,6 +2372,7 @@
         }
       }
 
+      const laidOutEls = new Set();
       if (orderedMetas.length > 0 || nonPrioReordered) {
         const firstNonPrioIdx = orderedNonPriorityMetas.length > 0 ? orderedNonPriorityMetas[0].meta.idx : Infinity;
         const hasNonContiguousPromotion = orderedMetas.some((m) => m.idx > firstNonPrioIdx);
@@ -2397,6 +2390,7 @@
 
         let curY = minY;
         for (const m of layoutQueue) {
+          laidOutEls.add(m.el);
           if (rowResizeObs && m.el && !observedRowEls.has(m.el)) {
             observedRowEls.add(m.el);
             try { rowResizeObs.observe(m.el); } catch {}
@@ -2412,12 +2406,19 @@
           curY += h;
         }
       }
+      for (const { meta } of orderedNonPriorityMetas) {
+        if (!laidOutEls.has(meta.el)) {
+          clearSlotTransform(meta.el);
+        }
+      }
     };
 
     function scheduleSync() {
+      if (!isAlive() || ac.signal.aborted) return;
       if (syncRaf) return;
       syncRaf = requestAnimationFrame(() => {
         syncRaf = 0;
+        if (!isAlive() || ac.signal.aborted) return;
         syncDateGroups();
       });
     }
