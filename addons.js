@@ -1550,7 +1550,12 @@
     let observedTarget = null;
     let scrollerEl = null;
     let pollTimer = null;
+    let rowResizeObs = null;
+    const observedRowEls = new WeakSet();
     const ac = new AbortController();
+    if (typeof ResizeObserver === 'function') {
+      rowResizeObs = new ResizeObserver(() => scheduleSync());
+    }
 
     const getLocalDayKey = (now = new Date()) =>
       `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
@@ -2392,6 +2397,10 @@
 
         let curY = minY;
         for (const m of layoutQueue) {
+          if (rowResizeObs && m.el && !observedRowEls.has(m.el)) {
+            observedRowEls.add(m.el);
+            try { rowResizeObs.observe(m.el); } catch {}
+          }
           const elH = Math.ceil(m.el.getBoundingClientRect().height || m.el.offsetHeight || 0);
           const rowH = Math.ceil((m.row?.getBoundingClientRect?.().height || 0) + 5);
           const h = Math.max(elH, rowH, 48);
@@ -2652,6 +2661,8 @@
 
     cleanupFns.push(() => {
       clearPriorityDrag();
+      try { rowResizeObs?.disconnect(); } catch {}
+      rowResizeObs = null;
       if (onSqParentStateChange === scheduleSync) onSqParentStateChange = null;
       ac.abort();
       clearInterval(pollTimer);
