@@ -1656,6 +1656,12 @@
       document.querySelectorAll('[data-ag-pa-slot-y]').forEach((el) => {
         clearSlotTransform(el);
       });
+      document.querySelectorAll('[data-ag-pa-fork-tree]').forEach((el) => {
+        el.removeAttribute('data-ag-pa-fork-tree');
+      });
+      document.querySelectorAll('.ag-pa-fork-rail').forEach((el) => {
+        el.remove();
+      });
       document.querySelectorAll('[data-testid="ag-pa-regroup-priority-button"]').forEach((el) => {
         el.remove();
       });
@@ -1753,6 +1759,23 @@
       } else if (el.hasAttribute(name)) {
         el.removeAttribute(name);
       }
+    };
+
+    const syncForkTreeRail = (row, treePos) => {
+      setAttrIfChanged(row, 'data-ag-pa-fork-tree', treePos || '');
+      const existingRail = row.querySelector(':scope > .ag-pa-fork-rail');
+      if (!treePos) {
+        if (existingRail) existingRail.remove();
+        return;
+      }
+      let rail = existingRail;
+      if (!rail) {
+        rail = document.createElement('span');
+        rail.className = 'ag-pa-fork-rail';
+        rail.setAttribute('aria-hidden', 'true');
+        row.appendChild(rail);
+      }
+      if (rail.getAttribute('data-pos') !== treePos) rail.setAttribute('data-pos', treePos);
     };
 
     const attachScroller = (listEl) => {
@@ -2075,6 +2098,7 @@
           setAttrIfChanged(host, 'data-ag-pa-date-group', '');
           setAttrIfChanged(host, 'data-ag-pa-date-first', '');
           clearSlotTransform(el);
+          syncForkTreeRail(row, '');
           continue;
         }
 
@@ -2112,7 +2136,10 @@
 
         if (!inPriority) {
           if (!inArchived) nonPriorityMetas.push({ meta, host, bucket });
-          else clearSlotTransform(el);
+          else {
+            clearSlotTransform(el);
+            syncForkTreeRail(row, '');
+          }
         }
 
         if (!bucket) {
@@ -2212,23 +2239,6 @@
           }
         }
         return { ordered, treeRoleByRow };
-      };
-
-      const syncForkTreeRail = (row, treePos) => {
-        setAttrIfChanged(row, 'data-ag-pa-fork-tree', treePos || '');
-        const existingRail = row.querySelector(':scope > .ag-pa-fork-rail');
-        if (!treePos) {
-          if (existingRail) existingRail.remove();
-          return;
-        }
-        let rail = existingRail;
-        if (!rail) {
-          rail = document.createElement('span');
-          rail.className = 'ag-pa-fork-rail';
-          rail.setAttribute('aria-hidden', 'true');
-          row.appendChild(rail);
-        }
-        if (rail.getAttribute('data-pos') !== treePos) rail.setAttribute('data-pos', treePos);
       };
 
       // Cluster fork families across calendar day buckets (今天 / 昨天 / ...):
